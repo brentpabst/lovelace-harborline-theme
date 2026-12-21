@@ -6,16 +6,21 @@
     "node": "^22.18.0 || >=24.0.0"
   },
   "scripts": {
-    "build": "tsc --project tsconfig.json",
+    "build": "tsc --project tsconfig.json && npm run format:generated -- --write",
     "typecheck": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.test.json",
     "test": "node --test \"tests/*.test.ts\"",
     "check": "npm run lint && npm run typecheck && npm test",
-    "lint": "eslint --max-warnings 0 eslint.config.mjs src tests"
+    "lint": "eslint --max-warnings 0 eslint.config.mjs eslint.prettier.config.mjs src tests scripts",
+    "format": "node scripts/format-source.ts --write",
+    "format:check": "node scripts/format-source.ts --check",
+    "format:generated": "prettier --config .prettierrc.json --no-editorconfig --ignore-path .gitignore assets/fonts/fonts.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
     "eslint": "10.17.0",
+    "eslint-plugin-prettier": "5.5.7",
+    "prettier": "3.10.3",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
     "yaml": "2.9.1"

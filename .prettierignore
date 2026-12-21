@@ -1,0 +1,10 @@
+# Generated output is formatted and checked by the build.
+assets/fonts/fonts.js
+package-lock.json
+
+# Preserve the bundled fonts and their upstream attribution.
+assets/fonts/*.ttf
+assets/fonts/*OFL.txt
+assets/fonts/SOURCES.md
+assets/fonts/fonts.css
+LICENSE
