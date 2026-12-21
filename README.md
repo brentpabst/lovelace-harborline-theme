@@ -45,7 +45,11 @@ npm run build
 npm run check
 ```
 
-After editing the loader, run `npm run build` and commit both source and generated JavaScript. `npm test` checks the theme and font package, runs the generated loader, and compiles in a temporary directory to detect stale output without modifying the checked-in file. `npm run check` additionally runs ESLint and strict TypeScript checking.
+After editing the loader, run `npm run build` and commit both source and generated JavaScript. The build compiles first, then formats the shipped file with the pinned Prettier version. Do not edit the generated JavaScript directly.
+
+Use the default Prettier rules for new or edited source. Run `npm run format -- src/fonts.ts` (or pass the paths you edited), and use `npm run format:check -- src/fonts.ts` to check without writing. On changed JavaScript and TypeScript, the check runs the `prettier/prettier` ESLint rule. The bundled assets, their licenses, and unrelated files are left untouched.
+
+`npm test` checks the theme and font package, runs the generated loader, and compares a fresh compile and format in a temporary directory against the exact shipped file. `npm run check` also runs ESLint and strict TypeScript checking. CI checks changed source and the shipped JavaScript before rebuilding to make sure nothing changes.
 
 ## License
 
