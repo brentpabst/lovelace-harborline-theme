@@ -46,3 +46,7 @@ npm run check
 ```
 
 After editing the loader, run `npm run build` and commit both source and generated JavaScript. `npm test` checks the theme and font package, runs the generated loader, and compiles in a temporary directory to detect stale output without modifying the checked-in file. `npm run check` additionally runs ESLint and strict TypeScript checking.
+
+## License
+
+Harborline’s original theme, code, and documentation are [MIT licensed](LICENSE). Bundled fonts retain their respective SIL Open Font License terms and notices.
