@@ -32,3 +32,7 @@ The upstream files are redistributed unmodified under the SIL Open Font License.
 Download [harborline.yaml](https://raw.githubusercontent.com/brentpabst/lovelace-harborline-theme/main/themes/harborline.yaml) into your existing themes directory, run `frontend.reload_themes` from **Tools → Actions**, then select **Harborline**. Use either Marketplace or a manual copy, not both, to avoid duplicate theme definitions. To roll back, select your previous theme before uninstalling this package or removing the manual copy.
 
 See the [Home Assistant theme documentation](https://www.home-assistant.io/integrations/frontend/) and [Marketplace theme packaging guide](https://contributors.home-assistant.io/marketplace/guides/themes/).
+
+## License
+
+Harborline's original theme, code, and documentation are [MIT licensed](LICENSE). Bundled Lato and Libre Baskerville fonts remain under their respective SIL Open Font License terms; see the font notices above.
