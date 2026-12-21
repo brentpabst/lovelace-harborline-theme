@@ -21,11 +21,11 @@ Merge this into the existing `frontend:` block rather than adding a duplicate. I
 
 Harborline falls back to system fonts when its bundled fonts are not installed. To use Lato and Libre Baskerville offline:
 
-1. Download this repository and copy `assets/harborline-fonts/` into `www/` in your Home Assistant config directory. On Home Assistant OS the resulting path is `/config/www/harborline-fonts/`.
+1. Download this repository and copy the contents of `assets/fonts/` into `www/harborline-fonts/` in your Home Assistant config directory. On Home Assistant OS the resulting path is `/config/www/harborline-fonts/`.
 2. In **Settings → Dashboards → Resources**, register `/local/harborline-fonts/fonts.js` as a **JavaScript Module**. For YAML-managed resources, register the same URL and module type in your existing resource list.
 3. Refresh the dashboard. The loader and font files are served by your instance. Marketplace installs the theme YAML only, so this local-font step is separate.
 
-The upstream files are redistributed unmodified under the SIL Open Font License. See [Lato](assets/harborline-fonts/Lato-OFL.txt), [Libre Baskerville](assets/harborline-fonts/LibreBaskerville-OFL.txt), and [the source files](assets/harborline-fonts/SOURCES.md).
+The upstream files are redistributed unmodified under the SIL Open Font License. See [Lato](assets/fonts/Lato-OFL.txt), [Libre Baskerville](assets/fonts/LibreBaskerville-OFL.txt), and [the source files](assets/fonts/SOURCES.md).
 
 ## Manual install
 
