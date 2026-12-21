@@ -3,3 +3,4 @@
 .env.*
 secrets.yaml
 .storage/
+node_modules/

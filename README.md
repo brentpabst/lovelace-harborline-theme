@@ -33,6 +33,20 @@ Download [harborline.yaml](https://raw.githubusercontent.com/brentpabst/lovelace
 
 See the [Home Assistant theme documentation](https://www.home-assistant.io/integrations/frontend/) and [Marketplace theme packaging guide](https://contributors.home-assistant.io/marketplace/guides/themes/).
 
+## Development
+
+Home Assistant still installs `themes/harborline.yaml` directly. Its values are edited in YAML. Only the optional browser loader is compiled, from `src/fonts.ts` into the checked-in `assets/fonts/fonts.js`. The stylesheet and font files do not need a build. Installing the theme or fonts in Home Assistant does not require Node or Python.
+
+For development, use Node.js 22.18 or later in the 22.x series, or Node.js 24+. The same commands run on both Node 22 and 24 in CI:
+
+```sh
+npm ci
+npm run build
+npm run check
+```
+
+After editing the loader, run `npm run build` and commit both source and generated JavaScript. `npm test` checks the theme and font package, runs the generated loader, and compiles in a temporary directory to detect stale output without modifying the checked-in file. `npm run check` additionally runs ESLint and strict TypeScript checking.
+
 ## License
 
-Harborline's original theme, code, and documentation are [MIT licensed](LICENSE). Bundled Lato and Libre Baskerville fonts remain under their respective SIL Open Font License terms; see the font notices above.
+Harborline’s original theme, code, and documentation are [MIT licensed](LICENSE). Bundled fonts retain their respective SIL Open Font License terms and notices.
