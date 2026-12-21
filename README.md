@@ -54,3 +54,6 @@ Use the default Prettier rules for new or edited source. Run `npm run format -- 
 ## License
 
 Harborline’s original theme, code, and documentation are [MIT licensed](LICENSE). Bundled fonts retain their respective SIL Open Font License terms and notices.
+
+For shared variables, fallback behavior, and switching from the old Cards copy,
+see the [theme contract](docs/tokens.md).
