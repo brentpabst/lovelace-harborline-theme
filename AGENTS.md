@@ -1,0 +1,16 @@
+# Harborline Theme contributor instructions
+
+Keep this repo a standalone Home Assistant theme. Track the theme YAML, licensed offline font assets, TypeScript source and tests. Never include any installation's dashboard, entities, URLs, secrets or screenshots.
+
+## Work in branches
+
+1. Open or reuse a GitHub issue for the work. Keep unrelated changes in separate issues and branches.
+2. Branch from the intended base: `feat/<issue>-<slug>`, `fix/<issue>-<slug>`, or `docs/<issue>-<slug>`. Use short lowercase names. If an issue is temporarily unavailable, use the same descriptive convention and link the issue as soon as it exists.
+3. Keep commits focused. Reference the issue with `Refs #<issue>`. Use a pull request with a clear summary, verification and the issue link; use `Closes #<issue>` only in the PR that should close it.
+4. Do not push directly to `main` or publish or merge without maintainer authorization. Before asking for merge, verify the PR checks actually ran and passed. A local pass is not a hosted CI pass.
+
+## Build and review
+
+- Use Node and TypeScript for development. Run `npm ci`, then `npm run check` and `npm run build`. Use the locked dependencies and the supported Node versions in CI.
+- Keep generated build directories out of Git. The optional font loader's shipped path is part of the install contract; follow this repo's documented reproducibility check for that file. Do not commit `dist/`.
+- Review twice: first look for reused primitives and unnecessary custom code, then check behavior on a fresh build. Keep both light and dark palettes readable and confirm the theme does not require the card repo.
