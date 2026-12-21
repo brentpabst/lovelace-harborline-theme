@@ -1,7 +1,8 @@
 # Harborline theme. Include alongside other Home Assistant themes.
 Harborline:
-  harborline-font-display: '"Libre Baskerville", Palatino, Georgia, serif'
-  harborline-font-ui: 'Lato, "Segoe UI", -apple-system, Roboto, sans-serif'
+  harborline-font-display: '"Harborline Libre Baskerville", "Libre Baskerville", Palatino, Georgia, serif'
+  harborline-font-ui: '"Harborline Lato", Lato, "Segoe UI", -apple-system, Roboto, sans-serif'
+  harborline-font-body: 'var(--harborline-font-ui)'
   harborline-radius-card: '22px'
   harborline-radius-hero: '24px'
   harborline-radius-control: '14px'
