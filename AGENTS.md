@@ -11,7 +11,7 @@ Keep this repo a standalone Home Assistant theme. Track the theme YAML, licensed
 
 ## Build and review
 
-- Use Node and TypeScript for development. Run `npm ci`, then `npm run check` and `npm run build`. Use the locked dependencies and the supported Node versions in CI.
+- Use Node 24 and TypeScript for development and builds. Run `npm ci`, then `npm run check` and `npm run build`. CI uses `.node-version` and the locked dependencies.
 - Keep generated build directories out of Git. The optional font loader's shipped path is part of the install contract; follow this repo's documented reproducibility check for that file. Do not commit `dist/`.
 - Review twice: first look for reused primitives and unnecessary custom code, then check behavior on a fresh build. Keep both light and dark palettes readable and confirm the theme does not require the card repo.
 
