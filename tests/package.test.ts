@@ -157,6 +157,11 @@ test("published foreground roles remain readable on their paired surfaces", () =
     ["caution", "caution-bg"],
     ["hero-text", "hero-background"],
     ["hero-muted", "hero-background"],
+    ["drawer-ink", "drawer-surface"],
+    ["drawer-muted", "drawer-surface"],
+    ["drawer-ink", "drawer-raised"],
+    ["drawer-muted", "drawer-raised"],
+    ["drawer-accent", "drawer-surface"],
   ];
   for (const [mode, values] of Object.entries(mapping(modes, "modes"))) {
     const tokens = { ...base, ...variables(values, mode) };
@@ -167,4 +172,23 @@ test("published foreground roles remain readable on their paired surfaces", () =
       assert(contrast >= 4.5, `${mode} ${fg}/${bg}: ${contrast.toFixed(2)}:1`);
     }
   }
+});
+
+test("drawer roles preserve a distinct surface in each palette", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const { light, dark } = theme.modes;
+  for (const tokens of [light, dark]) {
+    for (const key of ["surface", "raised", "ink", "muted", "line", "accent"]) {
+      assert.match(tokens["harborline-drawer-" + key], /^#[0-9a-f]{6}$/i);
+    }
+    assert.notEqual(
+      tokens["harborline-drawer-surface"],
+      tokens["harborline-surface"],
+    );
+  }
+  assert.equal(light["harborline-drawer-surface"], "#F6F8FC");
+  assert.equal(light["harborline-drawer-raised"], "#E8EFF7");
+  assert.equal(light["harborline-drawer-ink"], "#132740");
+  assert.equal(light["harborline-drawer-muted"], "#485F79");
 });
