@@ -37,7 +37,7 @@ See the [Home Assistant theme documentation](https://www.home-assistant.io/integ
 
 Home Assistant still installs `themes/harborline.yaml` directly. Its values are edited in YAML. Only the optional browser loader is compiled, from `src/fonts.ts` into the checked-in `assets/fonts/fonts.js`. The stylesheet and font files do not need a build. Installing the theme or fonts in Home Assistant does not require Node or Python.
 
-For development, use Node.js 22.18 or later in the 22.x series, or Node.js 24+. The same commands run on both Node 22 and 24 in CI:
+Use Node.js 24 for development and builds. CI and compatible version managers read the Node major from `.node-version`. From the repository root:
 
 ```sh
 npm ci
