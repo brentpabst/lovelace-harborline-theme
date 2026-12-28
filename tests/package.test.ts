@@ -19,7 +19,7 @@ function variables(value: unknown, label: string): Record<string, string> {
     Object.entries(mapping(value, label)).map(([name, token]) => {
       assert.match(
         name,
-        /^[a-z][a-z0-9-]*$/,
+        /^[a-z][a-z0-9_-]*$/,
         `Invalid token name: ${label}.${name}`,
       );
       assert(
@@ -191,4 +191,141 @@ test("drawer roles preserve a distinct surface in each palette", () => {
   assert.equal(light["harborline-drawer-raised"], "#E8EFF7");
   assert.equal(light["harborline-drawer-ink"], "#132740");
   assert.equal(light["harborline-drawer-muted"], "#485F79");
+});
+
+test("native color roles and RGB variants follow both Harborline modes", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const { modes, ...base } = theme;
+  const keys = [
+    "ha-color-surface-default",
+    "ha-color-form-background",
+    "ha-color-text-primary",
+    "ha-color-text-link",
+    "ha-color-focus",
+    "ha-dialog-surface-background",
+    "sidebar-background-color",
+    "app-header-edit-background-color",
+    "input-fill-color",
+    "slider-color",
+    "state-active-color",
+    "state-switch-active-color",
+    "state-light-active-color",
+    "state-climate-heat-cool-color",
+    "state-lock-unlocked-color",
+    "state-alarm_control_panel-triggered-color",
+    "error-color",
+    "success-color",
+    "warning-color",
+    "info-color",
+  ];
+  const roles = ["primary", "neutral", "danger", "warning", "success"];
+  const steps = [
+    "05",
+    "10",
+    "20",
+    "30",
+    "40",
+    "50",
+    "60",
+    "70",
+    "80",
+    "90",
+    "95",
+  ];
+  for (const [mode, values] of Object.entries(modes)) {
+    const tokens = { ...base, ...mapping(values, mode) } as Record<
+      string,
+      string
+    >;
+    function resolve(name: string, visited = new Set<string>()): string {
+      assert(!visited.has(name), "Circular dependency " + name);
+      visited.add(name);
+      const value = tokens[name];
+      assert(value, `Missing ${mode} ${name}`);
+      const reference = value.match(/^var\(--([\w-]+)\)$/);
+      return reference ? resolve(reference[1], visited) : value;
+    }
+    for (const key of keys) assert.match(resolve(key), /^#[\da-f]{6}$/i);
+    for (const role of ["primary", "neutral"]) {
+      const colors = steps.map((step) =>
+        luminance(resolve(`ha-color-${role}-${step}`)),
+      );
+      assert(
+        colors.every((value, i) => i === 0 || value > colors[i - 1]),
+        `${mode} ${role} ramp must increase in luminance`,
+      );
+    }
+    for (const key of [
+      "primary-color",
+      "accent-color",
+      "primary-text-color",
+      "secondary-text-color",
+      "text-primary-color",
+      "card-background-color",
+      "warning-color",
+      "error-color",
+      "success-color",
+      "info-color",
+    ]) {
+      const value = resolve(key);
+      assert.equal(
+        resolve("rgb-" + key),
+        [1, 3, 5]
+          .map((offset) => parseInt(value.slice(offset, offset + 2), 16))
+          .join(", "),
+      );
+    }
+    for (const role of roles) {
+      for (const strength of ["quiet", "normal", "loud"]) {
+        for (const state of ["resting", "hover", "active"]) {
+          const fill = `ha-color-fill-${role}-${strength}-${state}`;
+          // Primary and neutral quiet/normal follow the native ramp; loud and
+          // all status fills are explicitly paired and tested.
+          if (!Object.hasOwn(tokens, fill)) continue;
+          const fg = luminance(resolve(`ha-color-on-${role}-${strength}`));
+          const bg = luminance(resolve(fill));
+          assert(
+            (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05) >= 4.5,
+            `${mode}: ${fill}`,
+          );
+        }
+      }
+    }
+  }
+});
+
+test("native state fills balance white selected control glyphs and card contrast", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const contrast = (a: string, b: string) => {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  for (const mode of ["light", "dark"]) {
+    const tokens = theme.modes[mode];
+    for (const role of [
+      "primary",
+      "inactive",
+      "success",
+      "error",
+      "info",
+      "warning",
+      "heat",
+    ]) {
+      const fill = tokens["harborline-native-" + role];
+      // Actual native controls hardcode white selected content; selection text
+      // needs 4.5, and domain-specific temperature glyphs need at least 3.
+      const min = ["info", "heat"].includes(role) ? 3 : 4.5;
+      assert(
+        contrast(fill, "#FFFFFF") >= min,
+        `${mode} ${role}: selected control foreground`,
+      );
+      assert(
+        contrast(fill, tokens["harborline-surface"]) >= 3,
+        `${mode} ${role}: native state icon`,
+      );
+    }
+  }
 });

@@ -26,3 +26,26 @@ new copy is the only definition with that name. Re-select Harborline after
 reloading themes and verify both modes. To roll back, select another theme,
 remove the new definition, restore the backup, and reload again. This procedure
 does not change the cards resource.
+
+## Native Home Assistant controls
+
+Harborline also supplies the native primary and neutral ramps, semantic surface
+and text roles, interaction fills, status foregrounds and matching RGB values.
+The classic colors and modern HA component tokens are linked to the same
+Harborline palette, with paired foreground contrast in light and dark mode.
+Semantic state colors distinguish attention, failure, success, heating and
+cooling; not every active state is an accent-colored state. Older aliases
+that follow the modern variables are intentionally left to Home Assistant rather
+than overriding each component. See the
+[Home Assistant theme variable reference](https://contributors.home-assistant.io/marketplace/reference/theme-variables/).
+
+The native gallery CI job starts a fresh HA Core with the built-in demo
+integration, loads only this theme and its optional fonts, and captures
+default controls and dialogs. Its screenshots are generated artifacts,
+not a dependency on Harborline Cards or a real household.
+
+HA's native tile controls currently hardcode a white selected glyph or text.
+Separate `harborline-native-*` state fill roles therefore preserve legibility
+against that foreground and the card surface; the general Harborline accent
+and status colors remain unchanged. Device-reported RGB light colors remain
+under native HA control.

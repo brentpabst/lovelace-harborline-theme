@@ -4,3 +4,5 @@
 secrets.yaml
 .storage/
 node_modules/
+
+.local/
