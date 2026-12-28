@@ -249,6 +249,7 @@ try {
     "media_player",
     "humidifier",
     "vacuum",
+    "update",
     "water_heater",
     "valve",
     "lawn_mower",
@@ -336,6 +337,8 @@ try {
       ...(features.length ? { features } : {}),
     };
   };
+  const playable = (e: Entity) =>
+    supported(1)(e) && supported(4)(e) && supported(16384)(e);
   const lightDimmable = (e: Entity) =>
     (e.attributes.supported_color_modes as string[] | undefined)?.some(
       (m) => m !== "onoff" && m !== "unknown",
@@ -369,9 +372,21 @@ try {
               (m) => ["hs", "rgb", "xy", "rgbw", "rgbww"].includes(m),
             ) ?? false,
         ),
+        tile(
+          "light",
+          "Light Effects",
+          [feature("light-effect")],
+          modes("effect_list"),
+        ),
         tile("switch", "Power Switch", [feature("toggle")]),
         tile("input_boolean", "Boolean Toggle", [feature("toggle")]),
         tile("fan", "Fan Speed", [feature("fan-speed")], supported(1)),
+        tile(
+          "fan",
+          "Fan Speed Slider",
+          [feature("fan-speed", { style: "slider" })],
+          supported(1),
+        ),
         tile("fan", "Oscillation", [feature("fan-oscillate")], supported(2)),
         tile("fan", "Fan Direction", [feature("fan-direction")], supported(4)),
         tile(
@@ -425,6 +440,18 @@ try {
           [feature("climate-swing-modes")],
           modes("swing_modes"),
         ),
+        tile(
+          "climate",
+          "Horizontal Swing",
+          [feature("climate-swing-horizontal-modes")],
+          modes("swing_horizontal_modes"),
+        ),
+        tile(
+          "climate",
+          "Climate Humidity",
+          [feature("target-humidity")],
+          supported(4),
+        ),
         {
           type: "humidifier",
           entity: entity("humidifier").entity_id,
@@ -462,6 +489,7 @@ try {
         },
         tile("alarm_control_panel", "Alarm Modes", [feature("alarm-modes")]),
         tile("lock", "Lock Commands", [feature("lock-commands")]),
+        tile("lock", "Open Door", [feature("lock-open-door")], supported(1)),
         tile("cover", "Cover Open / Close", [feature("cover-open-close")]),
         tile(
           "cover",
@@ -484,7 +512,12 @@ try {
           supported(4),
         ),
         tile("siren", "Siren"),
-        tile("binary_sensor", "Contact Status"),
+        tile(
+          "binary_sensor",
+          "Water Leak Status",
+          [],
+          (e) => e.attributes.device_class === "moisture",
+        ),
       ],
     },
     {
@@ -493,17 +526,52 @@ try {
       cards: [
         {
           type: "media-control",
-          entity: entity("media_player").entity_id,
+          entity: entity("media_player", playable).entity_id,
           name: "Media Player",
         },
-        tile("media_player", "Playback", [feature("media-player-playback")]),
+        tile(
+          "media_player",
+          "Playback",
+          [feature("media-player-playback")],
+          playable,
+        ),
         tile(
           "media_player",
           "Volume",
           [feature("media-player-volume-slider")],
-          has("volume_level"),
+          playable,
+        ),
+        tile(
+          "media_player",
+          "Volume Buttons",
+          [feature("media-player-volume-buttons")],
+          supported(1024),
+        ),
+        tile(
+          "media_player",
+          "Media Source",
+          [feature("media-player-source")],
+          modes("source_list"),
+        ),
+        tile(
+          "media_player",
+          "Sound Mode",
+          [feature("media-player-sound-mode")],
+          playable,
         ),
         tile("vacuum", "Vacuum Commands", [feature("vacuum-commands")]),
+        tile(
+          "vacuum",
+          "Vacuum Fan Speed",
+          [feature("vacuum-fan-speed")],
+          modes("fan_speed_list"),
+        ),
+        tile(
+          "update",
+          "Update Actions",
+          [feature("update-actions")],
+          supported(1),
+        ),
         tile("lawn_mower", "Mower Commands", [feature("lawn-mower-commands")]),
         tile("scene", "Scene", [feature("button")]),
         tile("script", "Script", [feature("button")]),
@@ -570,6 +638,16 @@ try {
       "Demo light activation",
     );
   }
+  const media = entity("media_player", playable);
+  assert(
+    (
+      await req(
+        "/api/services/media_player/volume_set",
+        json({ entity_id: media.entity_id, volume_level: 0.45 }, headers),
+      )
+    ).ok,
+    "Demo media volume",
+  );
   const config = {
     title: "Native Control Gallery",
     views: views.map(({ title, path, cards }) => ({
@@ -579,6 +657,11 @@ try {
       max_columns: 3,
       sections: Array.from({ length: Math.ceil(cards.length / 4) }, (_, i) => ({
         type: "grid",
+        ...(cards
+          .slice(i * 4, (i + 1) * 4)
+          .some((card) => card.type === "entities")
+          ? { column_span: 2 }
+          : {}),
         cards: cards.slice(i * 4, (i + 1) * 4),
       })),
     })),
@@ -740,7 +823,10 @@ try {
           const label = String(card.name ?? card.title ?? type);
           const locator = page
             .locator("hui-" + type + "-card ha-card")
-            .filter({ hasText: label, visible: true })
+            .filter({
+              has: page.getByText(label, { exact: true }),
+              visible: true,
+            })
             .first();
           // Some dedicated cards use automatic entity labels; identify those by their unique type.
           const target =
@@ -751,6 +837,22 @@ try {
                   .filter({ visible: true })
                   .first();
           await target.scrollIntoViewIfNeeded();
+          const configuredFeatures = card.features as Feature[] | undefined;
+          if (configuredFeatures?.length) {
+            const actualFeatures = target.locator("hui-card-feature");
+            assert.equal(
+              await actualFeatures.count(),
+              configuredFeatures.length,
+              label + " feature count",
+            );
+            const sizes = await actualFeatures.evaluateAll((elements) =>
+              elements.map((element) => element.getBoundingClientRect().height),
+            );
+            assert(
+              sizes.every((height) => height > 0),
+              label + " hidden feature",
+            );
+          }
           const file =
             mode +
             "-" +

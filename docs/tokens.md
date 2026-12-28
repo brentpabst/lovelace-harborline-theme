@@ -43,3 +43,9 @@ The native gallery CI job starts a fresh HA Core with the built-in demo
 integration, loads only this theme and its optional fonts, and captures
 default controls and dialogs. Its screenshots are generated artifacts,
 not a dependency on Harborline Cards or a real household.
+
+HA's native tile controls currently hardcode a white selected glyph or text.
+Separate `harborline-native-*` state fill roles therefore preserve legibility
+against that foreground and the card surface; the general Harborline accent
+and status colors remain unchanged. Device-reported RGB light colors remain
+under native HA control.

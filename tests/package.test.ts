@@ -294,3 +294,38 @@ test("native color roles and RGB variants follow both Harborline modes", () => {
     }
   }
 });
+
+test("native state fills balance white selected control glyphs and card contrast", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const contrast = (a: string, b: string) => {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  for (const mode of ["light", "dark"]) {
+    const tokens = theme.modes[mode];
+    for (const role of [
+      "primary",
+      "inactive",
+      "success",
+      "error",
+      "info",
+      "warning",
+      "heat",
+    ]) {
+      const fill = tokens["harborline-native-" + role];
+      // Actual native controls hardcode white selected content; selection text
+      // needs 4.5, and domain-specific temperature glyphs need at least 3.
+      const min = ["info", "heat"].includes(role) ? 3 : 4.5;
+      assert(
+        contrast(fill, "#FFFFFF") >= min,
+        `${mode} ${role}: selected control foreground`,
+      );
+      assert(
+        contrast(fill, tokens["harborline-surface"]) >= 3,
+        `${mode} ${role}: native state icon`,
+      );
+    }
+  }
+});
