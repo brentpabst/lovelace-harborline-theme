@@ -56,6 +56,17 @@ try {
       },
       default_config: {},
       demo: {},
+      lovelace: {
+        dashboards: {
+          "lovelace-gallery": {
+            mode: "yaml",
+            title: "Native Control Gallery",
+            filename: "gallery.yaml",
+            show_in_sidebar: true,
+            require_admin: false,
+          },
+        },
+      },
       frontend: {
         themes: {
           Harborline: (await import("yaml")).parse(
@@ -114,6 +125,7 @@ try {
       },
     }),
   );
+  await writeFile(resolve(dir, "gallery.yaml"), "views: []\n");
   docker("pull", image);
   manifest.imageId = docker("image", "inspect", "--format", "{{.Id}}", image);
   docker("network", "create", "--driver", "bridge", name);
@@ -542,8 +554,18 @@ try {
   ];
   const config = {
     title: "Native Control Gallery",
-    views: views.map((view) => ({ ...view, type: "masonry" })),
+    views: views.map(({ title, path, cards }) => ({
+      title,
+      path,
+      type: "sections",
+      max_columns: 3,
+      sections: Array.from({ length: Math.ceil(cards.length / 4) }, (_, i) => ({
+        type: "grid",
+        cards: cards.slice(i * 4, (i + 1) * 4),
+      })),
+    })),
   };
+  await writeFile(resolve(dir, "gallery.yaml"), stringify(config));
   manifest.views = views.map((view) => ({
     path: view.path,
     cards: view.cards.map((card) => ({
@@ -596,7 +618,7 @@ try {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       page.setDefaultTimeout(30_000);
-      await page.goto(origin + "/lovelace");
+      await page.goto(origin + "/lovelace-gallery/lighting");
       await page.waitForFunction(() =>
         Boolean(
           (
@@ -606,37 +628,46 @@ try {
           )?.hass?.connection,
         ),
       );
-      await page.evaluate(
-        async ({ config, mode }) => {
-          const app = document.querySelector("home-assistant") as unknown as {
-            hass: {
-              connection: {
-                sendMessagePromise: (
-                  message: Record<string, unknown>,
-                ) => Promise<unknown>;
-              };
+      await page.evaluate(async (mode) => {
+        const app = document.querySelector("home-assistant") as unknown as {
+          hass: {
+            connection: {
+              sendMessagePromise: (
+                message: Record<string, unknown>,
+              ) => Promise<unknown>;
             };
           };
-          if (mode === "light")
-            await app.hass.connection.sendMessagePromise({
-              type: "lovelace/config/save",
-              config,
-            });
-          await app.hass.connection.sendMessagePromise({
-            type: "frontend/set_user_data",
-            key: "theme",
-            value: { theme: "Harborline", dark: mode === "dark" },
-          });
-        },
-        { config, mode },
-      );
+        };
+        await app.hass.connection.sendMessagePromise({
+          type: "frontend/set_user_data",
+          key: "theme",
+          value: { theme: "Harborline", dark: mode === "dark" },
+        });
+      }, mode);
       for (const view of views) {
-        await page.goto(origin + "/lovelace/" + view.path);
+        await page.goto(origin + "/lovelace-gallery/" + view.path);
         const cards = page.locator("hui-card");
-        await page
-          .locator("hui-tile-card")
-          .first()
-          .waitFor({ state: "visible" });
+        const tiles = page
+          .locator("hui-tile-card ha-card")
+          .filter({ visible: true });
+        try {
+          await tiles.first().waitFor({ state: "visible" });
+        } catch (error) {
+          await page.screenshot({
+            path: resolve(
+              output,
+              "diagnostic-" + mode + "-" + view.path + ".png",
+            ),
+          });
+          console.log("Gallery route:", new URL(page.url()).pathname);
+          console.log(
+            "Tile hosts:",
+            await page.locator("hui-tile-card").count(),
+          );
+          console.log("Native cards:", await page.locator("ha-card").count());
+          console.log("Page errors:", errors);
+          throw error;
+        }
         await page.waitForFunction((expected) => {
           const app = document.querySelector("home-assistant") as unknown as {
             hass?: {
@@ -650,20 +681,16 @@ try {
           );
         }, mode);
         await page.evaluate(() => document.fonts.ready);
-        await page
-          .locator("hui-tile-card")
-          .last()
-          .waitFor({ state: "visible" });
+        await tiles.last().waitFor({ state: "visible" });
         await delay(1000);
         const expected = mode === "light" ? "#203A60" : "#B9D3F9";
-        const actual = await page.evaluate(() =>
-          getComputedStyle(
-            document.querySelector("home-assistant") ??
-              document.documentElement,
-          )
-            .getPropertyValue("--harborline-accent")
-            .trim(),
-        );
+        const actual = await tiles
+          .first()
+          .evaluate((element) =>
+            getComputedStyle(element)
+              .getPropertyValue("--harborline-accent")
+              .trim(),
+          );
         assert.equal(
           actual.toUpperCase(),
           expected.toUpperCase(),
@@ -675,7 +702,7 @@ try {
           view.path + " native card errors",
         );
         assert.equal(
-          await page.locator("hui-tile-card").count(),
+          await tiles.count(),
           view.cards.filter((c) => c.type === "tile").length,
           "Expected native tile count",
         );
@@ -694,14 +721,17 @@ try {
           const type = String(card.type);
           const label = String(card.name ?? card.title ?? type);
           const locator = page
-            .locator("hui-" + type + "-card")
-            .filter({ hasText: label })
+            .locator("hui-" + type + "-card ha-card")
+            .filter({ hasText: label, visible: true })
             .first();
           // Some dedicated cards use automatic entity labels; identify those by their unique type.
           const target =
             type === "tile"
               ? locator
-              : page.locator("hui-" + type + "-card").first();
+              : page
+                  .locator("hui-" + type + "-card ha-card")
+                  .filter({ visible: true })
+                  .first();
           await target.scrollIntoViewIfNeeded();
           const file =
             mode +
@@ -723,13 +753,9 @@ try {
           });
         }
         // Native More Info dialog, not custom card markup.
-        const firstTile = page.locator("hui-tile-card").first();
+        const firstTile = tiles.first();
         await firstTile.scrollIntoViewIfNeeded();
-        await firstTile
-          .getByText(String(view.cards.find((c) => c.type === "tile")?.name), {
-            exact: true,
-          })
-          .click();
+        await firstTile.locator("ha-tile-icon").click();
         const dialog = page.locator("ha-more-info-dialog");
         await dialog.waitFor({ state: "visible" });
         await delay(500);
