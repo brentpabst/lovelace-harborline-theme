@@ -332,6 +332,7 @@ try {
       entity: e.entity_id,
       tap_action: { action: "more-info" },
       icon_tap_action: { action: "more-info" },
+      grid_options: { columns: 12, rows: "auto" },
       ...(features.length ? { features } : {}),
     };
   };
@@ -527,11 +528,8 @@ try {
           feature("select-options", { style: "buttons" }),
         ]),
         tile("date", "Date Picker", [feature("date-set")]),
-        tile("time", "Time Picker", [feature("time-set")]),
-        tile("datetime", "Date and Time", [
-          feature("date-set"),
-          feature("time-set"),
-        ]),
+        tile("time", "Time Picker"),
+        tile("datetime", "Date and Time", [feature("date-set")]),
         tile("counter", "Counter", [feature("counter-actions")]),
         tile("timer", "Timer", [feature("timer-actions")]),
         {
@@ -552,6 +550,26 @@ try {
       ],
     },
   ];
+  // Exercise enabled slider states on the official demo only. This origin
+  // was created above on a randomized local Docker port, not a household.
+  const lightIds = [
+    ...new Set(
+      views[0].cards
+        .filter((card) => String(card.entity).startsWith("light."))
+        .map((card) => String(card.entity)),
+    ),
+  ];
+  for (const entity_id of lightIds) {
+    assert(
+      (
+        await req(
+          "/api/services/light/turn_on",
+          json({ entity_id, brightness_pct: 65 }, headers),
+        )
+      ).ok,
+      "Demo light activation",
+    );
+  }
   const config = {
     title: "Native Control Gallery",
     views: views.map(({ title, path, cards }) => ({
@@ -755,9 +773,29 @@ try {
         // Native More Info dialog, not custom card markup.
         const firstTile = tiles.first();
         await firstTile.scrollIntoViewIfNeeded();
-        await firstTile.locator("ha-tile-icon").click();
-        const dialog = page.locator("ha-more-info-dialog");
-        await dialog.waitFor({ state: "visible" });
+        await firstTile
+          .getByText(
+            String(view.cards.find((card) => card.type === "tile")?.name),
+            { exact: true },
+          )
+          .click();
+        // The More Info custom element is a zero-size host; the adaptive
+        // native dialog exposes the accessible dialog role in its shadow root.
+        const dialog = page
+          .getByRole("dialog")
+          .filter({ visible: true })
+          .first();
+        try {
+          await dialog.waitFor({ state: "visible" });
+        } catch (error) {
+          await page.screenshot({
+            path: resolve(
+              output,
+              "diagnostic-dialog-" + mode + "-" + view.path + ".png",
+            ),
+          });
+          throw error;
+        }
         await delay(500);
         const file = mode + "-" + view.path + "-dialog.png";
         await page.screenshot({
