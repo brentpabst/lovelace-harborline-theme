@@ -86,6 +86,20 @@ try {
         },
       },
       input_button: { gallery_press: { name: "Sample Button" } },
+      // default_config initializes the scene and script components before the
+      // demo integration's late setup, so give the gallery real local fixtures.
+      scene: [
+        {
+          name: "Sample Scene",
+          entities: { "input_boolean.gallery_switch": "on" },
+        },
+      ],
+      script: {
+        gallery_script: {
+          alias: "Sample Script",
+          sequence: [{ delay: { seconds: 1 } }],
+        },
+      },
       counter: { gallery_counter: { name: "Sample counter", initial: 3 } },
       timer: { gallery_timer: { name: "Sample timer", duration: "00:05:00" } },
       input_text: {

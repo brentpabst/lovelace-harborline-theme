@@ -63,4 +63,5 @@ jobs:
           name: native-control-gallery
           path: .local/native-controls/
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 7
