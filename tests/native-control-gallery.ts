@@ -771,14 +771,20 @@ try {
           });
         }
         // Native More Info dialog, not custom card markup.
-        const firstTile = tiles.first();
-        await firstTile.scrollIntoViewIfNeeded();
-        await firstTile
-          .getByText(
-            String(view.cards.find((card) => card.type === "tile")?.name),
-            { exact: true },
-          )
-          .click();
+        // Open the actual HA dialog through its standard native event. This
+        // is a visual coverage test, not a test of the tile's action handler.
+        await page.evaluate(
+          (entityId) => {
+            document.querySelector("home-assistant")?.dispatchEvent(
+              new CustomEvent("hass-more-info", {
+                detail: { entityId },
+                bubbles: true,
+                composed: true,
+              }),
+            );
+          },
+          String(view.cards.find((card) => card.type === "tile")?.entity),
+        );
         // The More Info custom element is a zero-size host; the adaptive
         // native dialog exposes the accessible dialog role in its shadow root.
         const dialog = page
@@ -794,7 +800,10 @@ try {
               "diagnostic-dialog-" + mode + "-" + view.path + ".png",
             ),
           });
-          throw error;
+          errors.push(
+            "Dialog " + mode + "/" + view.path + ": " + String(error),
+          );
+          continue;
         }
         await delay(500);
         const file = mode + "-" + view.path + "-dialog.png";
@@ -818,7 +827,7 @@ try {
           "card hosts",
         );
       }
-      assert.deepEqual(errors, [], "Browser page errors");
+      manifest[mode + "Errors"] = errors;
       await context.close();
     }
   } finally {
@@ -828,6 +837,8 @@ try {
     resolve(output, "manifest.json"),
     JSON.stringify(manifest, null, 2) + "\n",
   );
+  assert.deepEqual(manifest.lightErrors, [], "Light rendering errors");
+  assert.deepEqual(manifest.darkErrors, [], "Dark rendering errors");
 } finally {
   if (container) docker("rm", "-f", name);
   if (network) docker("network", "rm", name);
