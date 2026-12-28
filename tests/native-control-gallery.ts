@@ -1,0 +1,757 @@
+/** Actual HA Core + built-in demo integration, no custom cards or household data. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright";
+import { stringify } from "yaml";
+
+const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
+const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
+const output = resolve(".local/native-controls");
+await mkdir(output, { recursive: true });
+const name = "harborline-theme-" + randomBytes(6).toString("hex");
+const docker = (...args: string[]) =>
+  execFileSync("docker", args, { encoding: "utf8", timeout: 600_000 }).trim();
+type Entity = {
+  entity_id: string;
+  state: string;
+  attributes: Record<string, unknown>;
+};
+type Card = Record<string, unknown>;
+type Feature = { type: string; [key: string]: unknown };
+const manifest: Record<string, unknown> = {
+  image,
+  revision: process.env.GITHUB_SHA,
+  captures: [] as unknown[],
+};
+let container = false;
+let network = false;
+try {
+  assert.match(
+    docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}"),
+    /^unix:\/\//,
+  );
+  assert(
+    !process.env.DOCKER_HOST || process.env.DOCKER_HOST.startsWith("unix://"),
+  );
+  await mkdir(resolve(dir, "themes"));
+  await mkdir(resolve(dir, "www"));
+  await cp("themes/harborline.yaml", resolve(dir, "themes/harborline.yaml"));
+  await cp("assets/fonts", resolve(dir, "www/harborline-fonts"), {
+    recursive: true,
+  });
+  // The demo integration provides real native service handlers for fictional devices.
+  await writeFile(
+    resolve(dir, "configuration.yaml"),
+    stringify({
+      homeassistant: {
+        name: "Harborline Demo",
+        latitude: 32.87,
+        longitude: -117.22,
+        time_zone: "Etc/UTC",
+      },
+      default_config: {},
+      demo: {},
+      frontend: {
+        themes: {
+          Harborline: (await import("yaml")).parse(
+            await (
+              await import("node:fs/promises")
+            ).readFile("themes/harborline.yaml", "utf8"),
+          ).Harborline,
+        },
+        extra_module_url: ["/local/harborline-fonts/fonts.js"],
+      },
+      input_boolean: {
+        gallery_switch: { name: "Sample Toggle", initial: true },
+      },
+      input_select: {
+        gallery_select: {
+          name: "Sample Options",
+          options: ["Home", "Away", "Sleep"],
+          initial: "Home",
+        },
+      },
+      input_number: {
+        gallery_number: {
+          name: "Sample Level",
+          min: 0,
+          max: 100,
+          step: 5,
+          initial: 45,
+        },
+      },
+      input_button: { gallery_press: { name: "Sample Button" } },
+      counter: { gallery_counter: { name: "Sample counter", initial: 3 } },
+      timer: { gallery_timer: { name: "Sample timer", duration: "00:05:00" } },
+      input_text: {
+        gallery_text: { name: "Sample text", initial: "Harborline" },
+      },
+      input_datetime: {
+        gallery_date: {
+          name: "Sample date and time",
+          has_date: true,
+          has_time: true,
+        },
+      },
+    }),
+  );
+  docker("pull", image);
+  manifest.imageId = docker("image", "inspect", "--format", "{{.Id}}", image);
+  docker("network", "create", "--driver", "bridge", name);
+  network = true;
+  docker(
+    "run",
+    "-d",
+    "--rm",
+    "--name",
+    name,
+    "--network",
+    name,
+    "-p",
+    "127.0.0.1::8123",
+    "--mount",
+    "type=bind,source=" + dir + ",target=/config",
+    "--user",
+    (process.getuid?.() ?? 1000) + ":" + (process.getgid?.() ?? 1000),
+    "--env",
+    "HOME=/config",
+    "--env",
+    "PYTHONNOUSERSITE=1",
+    "--entrypoint",
+    "python3",
+    image,
+    "-P",
+    "-m",
+    "homeassistant",
+    "--config",
+    "/config",
+  );
+  container = true;
+  const host = docker("port", name, "8123/tcp");
+  assert.match(host, /^127\.0\.0\.1:\d+$/);
+  const origin = "http://" + host;
+  const clientId = origin + "/";
+  const req = (path: string, init?: RequestInit) =>
+    fetch(origin + path, {
+      ...init,
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+  const json = (body: unknown, headers: Record<string, string> = {}) => ({
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+  const deadline = Date.now() + 180_000;
+  let ready = false;
+  while (!ready && Date.now() < deadline) {
+    try {
+      ready = (await req("/api/onboarding")).ok;
+    } catch {
+      /* cold server */
+    }
+    if (!ready) await delay(1000);
+  }
+  assert(ready, "Disposable instance did not start");
+  const status = (await (await req("/api/onboarding")).json()) as {
+    step: string;
+    done: boolean;
+  }[];
+  assert(
+    status.some((step) => step.step === "user" && !step.done),
+    "Only onboard new local HA",
+  );
+  const onboard = await req(
+    "/api/onboarding/users",
+    json({
+      client_id: clientId,
+      name: "Harborline Demo",
+      username: "harborline-demo",
+      password: randomBytes(24).toString("hex"),
+      language: "en",
+    }),
+  );
+  assert(onboard.ok, "Onboarding failed");
+  const { auth_code } = (await onboard.json()) as { auth_code: string };
+  const exchange = await req("/auth/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      code: auth_code,
+      client_id: clientId,
+    }),
+  });
+  assert(exchange.ok, "Token exchange failed");
+  const token = (await exchange.json()) as {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+  };
+  const headers = { Authorization: "Bearer " + token.access_token };
+  for (const step of status.filter((x) => x.step !== "user" && !x.done)) {
+    assert(
+      (
+        await req(
+          "/api/onboarding/" + step.step,
+          json({ client_id: clientId, redirect_uri: clientId }, headers),
+        )
+      ).ok,
+      "Onboarding " + step.step,
+    );
+  }
+  assert(
+    (
+      await req(
+        "/api/services/frontend/set_theme",
+        json({ name: "Harborline", name_dark: "Harborline" }, headers),
+      )
+    ).ok,
+  );
+  const domains = [
+    "light",
+    "switch",
+    "fan",
+    "climate",
+    "cover",
+    "lock",
+    "alarm_control_panel",
+    "media_player",
+    "humidifier",
+    "vacuum",
+    "water_heater",
+    "valve",
+    "lawn_mower",
+    "siren",
+    "number",
+    "select",
+    "button",
+    "date",
+    "datetime",
+    "time",
+    "text",
+    "input_boolean",
+    "input_select",
+    "input_number",
+    "input_text",
+    "input_datetime",
+    "input_button",
+    "counter",
+    "timer",
+    "scene",
+    "script",
+    "sensor",
+    "binary_sensor",
+  ];
+  let states: Entity[] = [];
+  for (let attempt = 0; attempt < 90; attempt++) {
+    states = (await (await req("/api/states", { headers })).json()) as Entity[];
+    if (
+      domains.every((domain) =>
+        states.some(
+          (e) =>
+            e.entity_id.startsWith(domain + ".") && e.state !== "unavailable",
+        ),
+      )
+    )
+      break;
+    await delay(1000);
+  }
+  const missing = domains.filter(
+    (domain) =>
+      !states.some(
+        (e) =>
+          e.entity_id.startsWith(domain + ".") && e.state !== "unavailable",
+      ),
+  );
+  assert.deepEqual(missing, [], "Demo controls missing");
+  const entity = (domain: string, test: (e: Entity) => boolean = () => true) =>
+    states
+      .filter(
+        (e) =>
+          e.entity_id.startsWith(domain + ".") &&
+          e.state !== "unavailable" &&
+          test(e),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.attributes.supported_features ?? 0) -
+          Number(a.attributes.supported_features ?? 0),
+      )[0];
+  const has = (key: string) => (e: Entity) => e.attributes[key] !== undefined;
+  const supported = (bit: number) => (e: Entity) =>
+    (Number(e.attributes.supported_features ?? 0) & bit) !== 0;
+  const modes = (key: string) => (e: Entity) =>
+    Array.isArray(e.attributes[key]) &&
+    (e.attributes[key] as unknown[]).length > 0;
+  const feature = (
+    type: string,
+    extras: Record<string, unknown> = {},
+  ): Feature => ({ type, ...extras });
+  const tile = (
+    domain: string,
+    label: string,
+    features: Feature[] = [],
+    predicate?: (e: Entity) => boolean,
+  ): Card => {
+    const e = entity(domain, predicate);
+    assert(e, "Missing requested demo fixture " + label);
+    return {
+      type: "tile",
+      name: label,
+      entity: e.entity_id,
+      tap_action: { action: "more-info" },
+      icon_tap_action: { action: "more-info" },
+      ...(features.length ? { features } : {}),
+    };
+  };
+  const lightDimmable = (e: Entity) =>
+    (e.attributes.supported_color_modes as string[] | undefined)?.some(
+      (m) => m !== "onoff" && m !== "unknown",
+    ) ?? false;
+  const views: { title: string; path: string; cards: Card[] }[] = [
+    {
+      title: "Lights & Power",
+      path: "lighting",
+      cards: [
+        tile(
+          "light",
+          "Brightness",
+          [feature("light-brightness")],
+          lightDimmable,
+        ),
+        tile(
+          "light",
+          "Color Temperature",
+          [feature("light-color-temp")],
+          (e) =>
+            (
+              e.attributes.supported_color_modes as string[] | undefined
+            )?.includes("color_temp") ?? false,
+        ),
+        tile(
+          "light",
+          "Color",
+          [feature("light-color", { controls: "hue_saturation" })],
+          (e) =>
+            (e.attributes.supported_color_modes as string[] | undefined)?.some(
+              (m) => ["hs", "rgb", "xy", "rgbw", "rgbww"].includes(m),
+            ) ?? false,
+        ),
+        tile("switch", "Power Switch", [feature("toggle")]),
+        tile("input_boolean", "Boolean Toggle", [feature("toggle")]),
+        tile("fan", "Fan Speed", [feature("fan-speed")], supported(1)),
+        tile("fan", "Oscillation", [feature("fan-oscillate")], supported(2)),
+        tile("fan", "Fan Direction", [feature("fan-direction")], supported(4)),
+        tile(
+          "fan",
+          "Fan Presets",
+          [feature("fan-preset-modes")],
+          modes("preset_modes"),
+        ),
+      ],
+    },
+    {
+      title: "Climate",
+      path: "climate",
+      cards: [
+        {
+          type: "thermostat",
+          entity: entity("climate").entity_id,
+          name: "Thermostat",
+          features: [feature("climate-hvac-modes")],
+        },
+        tile(
+          "climate",
+          "Temperature Setpoint",
+          [
+            feature("target-temperature"),
+            feature("climate-hvac-modes", { style: "dropdown" }),
+          ],
+          (e) => supported(1)(e) || supported(2)(e),
+        ),
+        tile(
+          "climate",
+          "HVAC Mode Buttons",
+          [feature("climate-hvac-modes")],
+          modes("hvac_modes"),
+        ),
+        tile(
+          "climate",
+          "Climate Fan Modes",
+          [feature("climate-fan-modes")],
+          modes("fan_modes"),
+        ),
+        tile(
+          "climate",
+          "Climate Presets",
+          [feature("climate-preset-modes")],
+          modes("preset_modes"),
+        ),
+        tile(
+          "climate",
+          "Swing Modes",
+          [feature("climate-swing-modes")],
+          modes("swing_modes"),
+        ),
+        {
+          type: "humidifier",
+          entity: entity("humidifier").entity_id,
+          name: "Humidity",
+        },
+        tile("humidifier", "Humidity Setpoint", [
+          feature("target-humidity"),
+          feature("humidifier-toggle"),
+        ]),
+        tile(
+          "humidifier",
+          "Humidifier Modes",
+          [feature("humidifier-modes")],
+          modes("available_modes"),
+        ),
+        tile(
+          "water_heater",
+          "Water Heater",
+          [
+            feature("target-temperature"),
+            feature("water-heater-operation-modes"),
+          ],
+          has("operation_list"),
+        ),
+      ],
+    },
+    {
+      title: "Security & Covers",
+      path: "security",
+      cards: [
+        {
+          type: "alarm-panel",
+          entity: entity("alarm_control_panel").entity_id,
+          name: "Alarm Panel",
+        },
+        tile("alarm_control_panel", "Alarm Modes", [feature("alarm-modes")]),
+        tile("lock", "Lock Commands", [feature("lock-commands")]),
+        tile("cover", "Cover Open / Close", [feature("cover-open-close")]),
+        tile(
+          "cover",
+          "Cover Position",
+          [feature("cover-position")],
+          supported(4),
+        ),
+        tile("cover", "Cover Tilt", [feature("cover-tilt")], supported(16)),
+        tile(
+          "cover",
+          "Tilt Position",
+          [feature("cover-tilt-position")],
+          supported(128),
+        ),
+        tile("valve", "Valve", [feature("valve-open-close")]),
+        tile(
+          "valve",
+          "Valve Position",
+          [feature("valve-position")],
+          supported(4),
+        ),
+        tile("siren", "Siren"),
+        tile("binary_sensor", "Contact Status"),
+      ],
+    },
+    {
+      title: "Media & Appliances",
+      path: "appliances",
+      cards: [
+        {
+          type: "media-control",
+          entity: entity("media_player").entity_id,
+          name: "Media Player",
+        },
+        tile("media_player", "Playback", [feature("media-player-playback")]),
+        tile(
+          "media_player",
+          "Volume",
+          [feature("media-player-volume-slider")],
+          has("volume_level"),
+        ),
+        tile("vacuum", "Vacuum Commands", [feature("vacuum-commands")]),
+        tile("lawn_mower", "Mower Commands", [feature("lawn-mower-commands")]),
+        tile("scene", "Scene", [feature("button")]),
+        tile("script", "Script", [feature("button")]),
+        tile("button", "Button", [feature("button")]),
+        tile("input_button", "Helper Button", [feature("button")]),
+      ],
+    },
+    {
+      title: "Inputs & Helpers",
+      path: "inputs",
+      cards: [
+        tile("number", "Number Slider", [
+          feature("numeric-input", { style: "slider" }),
+        ]),
+        tile("input_number", "Number Buttons", [
+          feature("numeric-input", { style: "buttons" }),
+        ]),
+        tile("select", "Select Dropdown", [
+          feature("select-options", { style: "dropdown" }),
+        ]),
+        tile("input_select", "Select Buttons", [
+          feature("select-options", { style: "buttons" }),
+        ]),
+        tile("date", "Date Picker", [feature("date-set")]),
+        tile("time", "Time Picker", [feature("time-set")]),
+        tile("datetime", "Date and Time", [
+          feature("date-set"),
+          feature("time-set"),
+        ]),
+        tile("counter", "Counter", [feature("counter-actions")]),
+        tile("timer", "Timer", [feature("timer-actions")]),
+        {
+          type: "entities",
+          title: "Native Entity Rows",
+          entities: [
+            "input_boolean",
+            "input_number",
+            "input_select",
+            "input_text",
+            "input_datetime",
+            "text",
+            "date",
+            "time",
+            "datetime",
+          ].map((domain) => entity(domain).entity_id),
+        },
+      ],
+    },
+  ];
+  const config = {
+    title: "Native Control Gallery",
+    views: views.map((view) => ({ ...view, type: "masonry" })),
+  };
+  manifest.views = views.map((view) => ({
+    path: view.path,
+    cards: view.cards.map((card) => ({
+      type: card.type,
+      name: card.name ?? card.title,
+      features: card.features,
+    })),
+  }));
+  const browser = await chromium.launch();
+  try {
+    const storageState = {
+      cookies: [],
+      origins: [
+        {
+          origin,
+          localStorage: [
+            {
+              name: "hassTokens",
+              value: JSON.stringify({
+                ...token,
+                expires: Date.now() + token.expires_in * 1000,
+                hassUrl: origin,
+                clientId,
+              }),
+            },
+          ],
+        },
+      ],
+    };
+    for (const mode of ["light", "dark"] as const) {
+      const context = await browser.newContext({
+        storageState,
+        viewport: { width: 1440, height: 1240 },
+        colorScheme: mode,
+      });
+      await context.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin
+          ? route.continue()
+          : route.abort(),
+      );
+      await context.addInitScript(
+        (dark) =>
+          localStorage.setItem(
+            "selectedTheme",
+            JSON.stringify({ theme: "Harborline", dark }),
+          ),
+        mode === "dark",
+      );
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.setDefaultTimeout(30_000);
+      await page.goto(origin + "/lovelace");
+      await page.waitForFunction(() =>
+        Boolean(
+          (
+            document.querySelector("home-assistant") as unknown as {
+              hass?: { connection?: unknown; themes?: unknown };
+            }
+          )?.hass?.connection,
+        ),
+      );
+      await page.evaluate(
+        async ({ config, mode }) => {
+          const app = document.querySelector("home-assistant") as unknown as {
+            hass: {
+              connection: {
+                sendMessagePromise: (
+                  message: Record<string, unknown>,
+                ) => Promise<unknown>;
+              };
+            };
+          };
+          if (mode === "light")
+            await app.hass.connection.sendMessagePromise({
+              type: "lovelace/config/save",
+              config,
+            });
+          await app.hass.connection.sendMessagePromise({
+            type: "frontend/set_user_data",
+            key: "theme",
+            value: { theme: "Harborline", dark: mode === "dark" },
+          });
+        },
+        { config, mode },
+      );
+      for (const view of views) {
+        await page.goto(origin + "/lovelace/" + view.path);
+        const cards = page.locator("hui-card");
+        await page
+          .locator("hui-tile-card")
+          .first()
+          .waitFor({ state: "visible" });
+        await page.waitForFunction((expected) => {
+          const app = document.querySelector("home-assistant") as unknown as {
+            hass?: {
+              selectedTheme?: { theme?: string; dark?: boolean };
+              themes?: { darkMode?: boolean };
+            };
+          };
+          return (
+            app.hass?.selectedTheme?.theme === "Harborline" &&
+            app.hass.themes?.darkMode === (expected === "dark")
+          );
+        }, mode);
+        await page.evaluate(() => document.fonts.ready);
+        await page
+          .locator("hui-tile-card")
+          .last()
+          .waitFor({ state: "visible" });
+        await delay(1000);
+        const expected = mode === "light" ? "#203A60" : "#B9D3F9";
+        const actual = await page.evaluate(() =>
+          getComputedStyle(
+            document.querySelector("home-assistant") ??
+              document.documentElement,
+          )
+            .getPropertyValue("--harborline-accent")
+            .trim(),
+        );
+        assert.equal(
+          actual.toUpperCase(),
+          expected.toUpperCase(),
+          "Active theme palette",
+        );
+        assert.equal(
+          await page.locator("hui-error-card").count(),
+          0,
+          view.path + " native card errors",
+        );
+        assert.equal(
+          await page.locator("hui-tile-card").count(),
+          view.cards.filter((c) => c.type === "tile").length,
+          "Expected native tile count",
+        );
+        await page.screenshot({
+          path: resolve(output, mode + "-" + view.path + ".png"),
+          animations: "disabled",
+        });
+        (manifest.captures as unknown[]).push({
+          file: mode + "-" + view.path + ".png",
+          mode,
+          view: view.path,
+          kind: "dashboard",
+        });
+        // Each native control, including below-the-fold content, gets its own capture.
+        for (const [i, card] of view.cards.entries()) {
+          const type = String(card.type);
+          const label = String(card.name ?? card.title ?? type);
+          const locator = page
+            .locator("hui-" + type + "-card")
+            .filter({ hasText: label })
+            .first();
+          // Some dedicated cards use automatic entity labels; identify those by their unique type.
+          const target =
+            type === "tile"
+              ? locator
+              : page.locator("hui-" + type + "-card").first();
+          await target.scrollIntoViewIfNeeded();
+          const file =
+            mode +
+            "-" +
+            view.path +
+            "-" +
+            String(i + 1).padStart(2, "0") +
+            ".png";
+          await target.screenshot({
+            path: resolve(output, file),
+            animations: "disabled",
+          });
+          (manifest.captures as unknown[]).push({
+            file,
+            mode,
+            view: view.path,
+            label,
+            kind: "control",
+          });
+        }
+        // Native More Info dialog, not custom card markup.
+        const firstTile = page.locator("hui-tile-card").first();
+        await firstTile.scrollIntoViewIfNeeded();
+        await firstTile
+          .getByText(String(view.cards.find((c) => c.type === "tile")?.name), {
+            exact: true,
+          })
+          .click();
+        const dialog = page.locator("ha-more-info-dialog");
+        await dialog.waitFor({ state: "visible" });
+        await delay(500);
+        const file = mode + "-" + view.path + "-dialog.png";
+        await page.screenshot({
+          path: resolve(output, file),
+          animations: "disabled",
+        });
+        (manifest.captures as unknown[]).push({
+          file,
+          mode,
+          view: view.path,
+          kind: "more-info-dialog",
+        });
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        console.log(
+          "Captured",
+          mode,
+          view.path,
+          await cards.count(),
+          "card hosts",
+        );
+      }
+      assert.deepEqual(errors, [], "Browser page errors");
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  await writeFile(
+    resolve(output, "manifest.json"),
+    JSON.stringify(manifest, null, 2) + "\n",
+  );
+} finally {
+  if (container) docker("rm", "-f", name);
+  if (network) docker("network", "rm", name);
+  await rm(dir, { recursive: true, force: true });
+}
