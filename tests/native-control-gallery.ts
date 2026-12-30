@@ -53,24 +53,24 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
-  const display = buttonTile.locator("state-display").first();
-  const parts: string[] = [];
-  const relativeTime = buttonTile.locator("ha-relative-time").first();
-  if ((await relativeTime.count()) > 0) {
-    parts.push((await relativeTime.innerText()).trim());
-  }
-  if ((await display.count()) > 0) {
-    parts.push((await display.innerText()).trim());
-  }
-  parts.push((await buttonTile.innerText()).trim());
-  for (const text of parts) {
-    const relative = phoneButtonRelativeLabelFromText(text);
-    if (PHONE_RELATIVE_TIME.test(relative)) return relative;
-    if (relative.length > 0 && !relative.includes("Phone Button")) {
-      return relative;
+  const secondary = buttonTile.locator(
+    "ha-tile-info .secondary, ha-tile-info [slot='secondary']",
+  );
+  if ((await secondary.count()) > 0) {
+    const secondaryText = (await secondary.innerText()).trim();
+    if (secondaryText.length > 0) {
+      return phoneButtonRelativeLabelFromText(secondaryText);
     }
   }
-  return parts.at(-1) ?? "";
+  const display = buttonTile.locator("state-display").first();
+  if ((await display.count()) > 0) {
+    const displayText = (await display.innerText()).trim();
+    if (displayText.length > 0) {
+      return phoneButtonRelativeLabelFromText(displayText);
+    }
+  }
+  const tileText = (await buttonTile.innerText()).trim();
+  return phoneButtonRelativeLabelFromText(tileText);
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
@@ -608,10 +608,7 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
-  await buttonTile
-    .locator("state-display")
-    .first()
-    .waitFor({ state: "visible" });
+  await buttonTile.locator("ha-tile-info").waitFor({ state: "visible" });
   const beforeUiLabel = await readPhoneButtonStateLabel(buttonTile);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
