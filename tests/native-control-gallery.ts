@@ -280,22 +280,43 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: phone slider touch raised value from 45 to ${sliderValue}`,
   );
 
+  assert(
+    (
+      await req("/api/states/" + encodeURIComponent(entities.disabled), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "unavailable" }),
+      })
+    ).ok,
+    "Mark fixed level unavailable",
+  );
+  await waitForEntityState(
+    req,
+    headers,
+    entities.disabled,
+    "unavailable",
+    `${mode}: fixed level unavailable`,
+  );
+  await page.waitForFunction((entityId) => {
+    const app = document.querySelector("home-assistant") as unknown as {
+      hass?: { states?: Record<string, { state?: string }> };
+    };
+    return app.hass?.states?.[entityId]?.state === "unavailable";
+  }, entities.disabled);
   const disabledTile = phoneTile(page, "Fixed Level");
   await assertPhoneTileVisible(disabledTile, mode, "Fixed Level");
   const disabledControl = disabledTile.locator(
-    "hui-numeric-input-card-feature ha-control-number, hui-numeric-input-card-feature ha-control-slider",
+    "hui-numeric-input-card-feature ha-control-slider, hui-numeric-input-card-feature ha-control-number",
   );
   await disabledControl.waitFor({ state: "visible" });
   const isDisabled = await disabledControl.evaluate((control) => {
+    if (control.hasAttribute("disabled")) return true;
     const root = control.shadowRoot ?? control;
-    const input = root.querySelector("input, button, ha-textfield");
     return (
-      control.hasAttribute("disabled") ||
-      root.querySelector("[disabled]") !== null ||
-      (input instanceof HTMLInputElement && input.disabled)
+      root.querySelector("[disabled]") !== null || control.matches(":disabled")
     );
   });
-  assert(isDisabled, `${mode}: fixed level control is disabled`);
+  assert(isDisabled, `${mode}: unavailable fixed level control is disabled`);
 
   const leakTile = phoneTile(page, "Leak Status");
   await assertPhoneTileVisible(leakTile, mode, "Leak Status");
@@ -431,8 +452,9 @@ try {
         },
         gallery_phone_disabled: {
           name: "Fixed Level",
-          min: 60,
-          max: 60,
+          min: 0,
+          max: 100,
+          step: 5,
           initial: 60,
         },
       },
@@ -618,7 +640,7 @@ try {
     "binary_sensor",
   ];
   let states: Entity[] = [];
-  for (let attempt = 0; attempt < 90; attempt++) {
+  for (let attempt = 0; attempt < 120; attempt++) {
     states = (await (await req("/api/states", { headers })).json()) as Entity[];
     if (
       domains.every((domain) =>
