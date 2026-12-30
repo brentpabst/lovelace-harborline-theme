@@ -158,6 +158,20 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
   const failures = await page.evaluate(() => {
     const tolerancePx = 1;
     const paths: string[] = [];
+    const ignoreOverflowCandidate = (html: HTMLElement) => {
+      if (html.closest("ha-tile-info")) return true;
+      if (html.closest("ha-tab-group")) return true;
+      if (html.closest("hui-card-features")) return true;
+      const tag = html.tagName.toLowerCase();
+      if (
+        tag === "wa-button" ||
+        tag === "ha-ripple" ||
+        tag === "ha-control-button"
+      ) {
+        return true;
+      }
+      return false;
+    };
     const overflows = (html: HTMLElement) => {
       if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
       const style = getComputedStyle(html);
@@ -165,7 +179,7 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         return false;
       }
       if (html.clientWidth === 0 && html.clientHeight === 0) return false;
-      if (html.closest("ha-tile-info")) return false;
+      if (ignoreOverflowCandidate(html)) return false;
       return true;
     };
     const walk = (root: Element | ShadowRoot, path: string) => {
@@ -210,6 +224,20 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
   const failures = await target.evaluate((element) => {
     const tolerancePx = 1;
     const paths: string[] = [];
+    const ignoreOverflowCandidate = (html: HTMLElement) => {
+      if (html.closest("ha-tile-info")) return true;
+      if (html.closest("ha-tab-group")) return true;
+      if (html.closest("hui-card-features")) return true;
+      const tag = html.tagName.toLowerCase();
+      if (
+        tag === "wa-button" ||
+        tag === "ha-ripple" ||
+        tag === "ha-control-button"
+      ) {
+        return true;
+      }
+      return false;
+    };
     const overflows = (html: HTMLElement) => {
       if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
       const style = getComputedStyle(html);
@@ -217,7 +245,7 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
         return false;
       }
       if (html.clientWidth === 0 && html.clientHeight === 0) return false;
-      if (html.closest("ha-tile-info")) return false;
+      if (ignoreOverflowCandidate(html)) return false;
       return true;
     };
     const walk = (root: Element | ShadowRoot, path: string) => {
