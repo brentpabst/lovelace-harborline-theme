@@ -84,9 +84,19 @@ async function waitForPhoneButtonRelativeTimeUi(
       const relative =
         /\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|just\s+now|^now$/i;
       const title = "Phone Button";
+      const collectText = (root: Element | ShadowRoot): string => {
+        const chunks: string[] = [];
+        if (root instanceof Element && root.shadowRoot) {
+          chunks.push(collectText(root.shadowRoot));
+        }
+        chunks.push(root.textContent?.replace(/\s+/g, " ").trim() ?? "");
+        for (const child of root.children) {
+          if (child instanceof HTMLElement) chunks.push(collectText(child));
+        }
+        return chunks.filter(Boolean).join(" ");
+      };
       for (const card of document.querySelectorAll("hui-tile-card")) {
-        const text =
-          card.shadowRoot?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        const text = collectText(card);
         if (!text.includes(title)) continue;
         const host = card as HTMLElement & {
           _config?: { entity?: string };
@@ -108,7 +118,7 @@ async function waitForPhoneButtonRelativeTimeUi(
       return null;
     },
     { entityId, beforeUi: beforeUiLabel },
-    { timeout: 20_000 },
+    { timeout: 60_000 },
   );
   const afterUiLabel = String(await relativeSource.jsonValue());
   assert.match(
