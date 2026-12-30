@@ -72,21 +72,62 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
-  const flattened = (await tile.innerText()).replace(/\s+/g, " ").trim();
+  const flattened = await tile.evaluate((card) => {
+    const findRelativeTime = (root: Element | ShadowRoot): Element | null => {
+      if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
+        return root;
+      }
+      if (root instanceof Element && root.shadowRoot) {
+        const inShadow = findRelativeTime(root.shadowRoot);
+        if (inShadow) return inShadow;
+      }
+      const parent = root instanceof ShadowRoot ? root : root;
+      for (const child of parent.children) {
+        if (child instanceof Element) {
+          const found = findRelativeTime(child);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const relativeEl = findRelativeTime(card);
+    if (relativeEl) {
+      return (relativeEl.textContent ?? "").replace(/\s+/g, " ").trim();
+    }
+    return (card as HTMLElement).innerText.replace(/\s+/g, " ").trim();
+  });
   return phoneButtonRelativeLabelFromText(flattened);
 }
 
+const PHONE_BUTTON_TILE_MARKER = "data-harborline-phone-button";
+
 async function readPhoneButtonStateLabel(tile: Locator): Promise<string> {
   const relativeLabel = await readPhoneButtonRelativeFromTile(tile);
-  if (relativeLabel.length > 0) return relativeLabel;
-  const display = tile.locator("state-display").first();
-  if ((await display.count()) > 0) {
-    const displayText = await display.evaluate((el) =>
-      (el.textContent ?? "").replace(/\s+/g, " ").trim(),
-    );
-    return phoneButtonRelativeLabelFromText(displayText) || displayText;
+  if (relativeLabel.length > 0 && PHONE_RELATIVE_TIME.test(relativeLabel)) {
+    return relativeLabel;
   }
-  return "";
+  const displayText = await tile.evaluate((card) => {
+    const collectText = (root: Element | ShadowRoot): string => {
+      const parts: string[] = [];
+      if (root instanceof Element && root.shadowRoot) {
+        parts.push(collectText(root.shadowRoot));
+      }
+      const parent = root instanceof ShadowRoot ? root : root;
+      for (const node of parent.childNodes) {
+        if (node instanceof Element) {
+          parts.push(collectText(node));
+        } else if (node.nodeType === Node.TEXT_NODE) {
+          const text = node.textContent?.trim();
+          if (text) parts.push(text);
+        }
+      }
+      return parts.filter(Boolean).join(" ");
+    };
+    const display = card.querySelector("state-display");
+    if (!display) return "";
+    return collectText(display).replace(/\s+/g, " ").trim();
+  });
+  return phoneButtonRelativeLabelFromText(displayText) || displayText;
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
@@ -98,31 +139,38 @@ async function waitForPhoneButtonRelativeTimeUi(
 ) {
   const beforeWasUnset =
     beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-  const handle = await page.waitForFunction(
-    ({ patternSource, beforeUi, beforeWasUnset, pressedAfterMs }) => {
-      const relative = new RegExp(patternSource, "i");
-      const findRelativeTime = (root: Element | ShadowRoot): Element | null => {
-        if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
-          return root;
-        }
-        if (root instanceof Element && root.shadowRoot) {
-          const inShadow = findRelativeTime(root.shadowRoot);
-          if (inShadow) return inShadow;
-        }
-        const parent = root instanceof ShadowRoot ? root : root;
-        for (const child of parent.children) {
-          if (child instanceof Element) {
-            const found = findRelativeTime(child);
-            if (found) return found;
+  await tile.evaluate((card, marker) => {
+    card.setAttribute(marker, "1");
+  }, PHONE_BUTTON_TILE_MARKER);
+  let afterUiLabel: string;
+  try {
+    const handle = await page.waitForFunction(
+      ({ marker, patternSource, beforeUi, beforeWasUnset, pressedAfterMs }) => {
+        const card = document.querySelector(
+          `hui-tile-card[${marker}="1"]`,
+        ) as HTMLElement | null;
+        if (!card) return null;
+        const relative = new RegExp(patternSource, "i");
+        const findRelativeTime = (
+          root: Element | ShadowRoot,
+        ): Element | null => {
+          if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
+            return root;
           }
-        }
-        return null;
-      };
-      for (const card of document.querySelectorAll("hui-tile-card")) {
-        const text = (card as HTMLElement).innerText
-          .replace(/\s+/g, " ")
-          .trim();
-        if (!text.includes("Phone Button")) continue;
+          if (root instanceof Element && root.shadowRoot) {
+            const inShadow = findRelativeTime(root.shadowRoot);
+            if (inShadow) return inShadow;
+          }
+          const parent = root instanceof ShadowRoot ? root : root;
+          for (const child of parent.children) {
+            if (child instanceof Element) {
+              const found = findRelativeTime(child);
+              if (found) return found;
+            }
+          }
+          return null;
+        };
+        const text = card.innerText.replace(/\s+/g, " ").trim();
         const relativeEl = findRelativeTime(card);
         if (relativeEl) {
           const datetime = relativeEl.getAttribute("datetime");
@@ -137,25 +185,30 @@ async function waitForPhoneButtonRelativeTimeUi(
           }
         }
         const match = text.match(relative);
-        if (!match?.[0]) continue;
+        if (!match?.[0]) return null;
         const relativeLabel = match[0];
         const uiMoved =
           beforeWasUnset ||
           !relative.test(beforeUi) ||
           relativeLabel !== beforeUi;
         if (uiMoved) return relativeLabel;
-      }
-      return null;
-    },
-    {
-      patternSource: PHONE_RELATIVE_TIME.source,
-      beforeUi: beforeUiLabel,
-      beforeWasUnset,
-      pressedAfterMs,
-    },
-    { timeout: 45_000 },
-  );
-  const afterUiLabel = String(await handle.jsonValue());
+        return null;
+      },
+      {
+        marker: PHONE_BUTTON_TILE_MARKER,
+        patternSource: PHONE_RELATIVE_TIME.source,
+        beforeUi: beforeUiLabel,
+        beforeWasUnset,
+        pressedAfterMs,
+      },
+      { timeout: 45_000 },
+    );
+    afterUiLabel = String(await handle.jsonValue());
+  } finally {
+    await tile.evaluate((card, marker) => {
+      card.removeAttribute(marker);
+    }, PHONE_BUTTON_TILE_MARKER);
+  }
   assert.match(
     afterUiLabel,
     PHONE_RELATIVE_TIME,
