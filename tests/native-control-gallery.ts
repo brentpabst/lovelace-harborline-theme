@@ -94,19 +94,45 @@ async function waitForPhoneButtonRelativeTimeUi(
   tile: Locator,
   beforeUiLabel: string,
   label: string,
+  pressedAfterMs: number,
 ) {
   const beforeWasUnset =
     beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
   const handle = await page.waitForFunction(
-    ({ patternSource, beforeUi, beforeWasUnset }) => {
+    ({ patternSource, beforeUi, beforeWasUnset, pressedAfterMs }) => {
       const relative = new RegExp(patternSource, "i");
+      const findRelativeTime = (root: Element | ShadowRoot): Element | null => {
+        if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
+          return root;
+        }
+        if (root instanceof Element && root.shadowRoot) {
+          const inShadow = findRelativeTime(root.shadowRoot);
+          if (inShadow) return inShadow;
+        }
+        const parent = root instanceof ShadowRoot ? root : root;
+        for (const child of parent.children) {
+          if (child instanceof Element) {
+            const found = findRelativeTime(child);
+            if (found) return found;
+          }
+        }
+        return null;
+      };
       for (const card of document.querySelectorAll("hui-tile-card")) {
-        const text = (card as HTMLElement).innerText.replace(/\s+/g, " ").trim();
+        const text = (card as HTMLElement).innerText
+          .replace(/\s+/g, " ")
+          .trim();
         if (!text.includes("Phone Button")) continue;
         const match = text.match(relative);
         if (!match?.[0]) continue;
         const relativeLabel = match[0];
+        const relativeEl = findRelativeTime(card);
+        const datetime = relativeEl?.getAttribute("datetime");
+        const parsed = datetime ? Date.parse(datetime) : Number.NaN;
+        const datetimeFresh =
+          !Number.isNaN(parsed) && parsed >= pressedAfterMs - 10_000;
         const uiMoved =
+          datetimeFresh ||
           beforeWasUnset ||
           !relative.test(beforeUi) ||
           relativeLabel !== beforeUi;
@@ -118,6 +144,7 @@ async function waitForPhoneButtonRelativeTimeUi(
       patternSource: PHONE_RELATIVE_TIME.source,
       beforeUi: beforeUiLabel,
       beforeWasUnset,
+      pressedAfterMs,
     },
     { timeout: 45_000 },
   );
@@ -682,6 +709,7 @@ async function exercisePhoneInteractionMatrix(
     buttonHost,
     beforeUiLabel,
     pressLabel,
+    pressStartedMs,
   );
   assert.equal(
     await page.locator("hui-error-card").count(),
