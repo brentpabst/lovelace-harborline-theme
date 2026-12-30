@@ -123,16 +123,23 @@ async function waitForPhoneButtonRelativeTimeUi(
           .replace(/\s+/g, " ")
           .trim();
         if (!text.includes("Phone Button")) continue;
+        const relativeEl = findRelativeTime(card);
+        if (relativeEl) {
+          const datetime = relativeEl.getAttribute("datetime");
+          const parsed = datetime ? Date.parse(datetime) : Number.NaN;
+          if (!Number.isNaN(parsed) && parsed >= pressedAfterMs - 10_000) {
+            const relText = (relativeEl.textContent ?? "")
+              .replace(/\s+/g, " ")
+              .trim();
+            const match = relText.match(relative) ?? text.match(relative);
+            if (match?.[0]) return match[0];
+            if (relText.length > 0) return relText;
+          }
+        }
         const match = text.match(relative);
         if (!match?.[0]) continue;
         const relativeLabel = match[0];
-        const relativeEl = findRelativeTime(card);
-        const datetime = relativeEl?.getAttribute("datetime");
-        const parsed = datetime ? Date.parse(datetime) : Number.NaN;
-        const datetimeFresh =
-          !Number.isNaN(parsed) && parsed >= pressedAfterMs - 10_000;
         const uiMoved =
-          datetimeFresh ||
           beforeWasUnset ||
           !relative.test(beforeUi) ||
           relativeLabel !== beforeUi;
