@@ -178,9 +178,7 @@ async function exercisePhoneInteractionMatrix(
 
   await page.goto(origin + "/lovelace-gallery/phone-matrix");
   await applyHarborlineTheme(page, mode);
-  await page.waitForFunction(
-    () => document.querySelectorAll("hui-tile-card").length >= 6,
-  );
+  await phoneTile(page, "Phone Toggle").waitFor({ state: "visible" });
   await delay(500);
 
   assert.equal(
@@ -1121,6 +1119,16 @@ try {
     ),
   };
   await writeFile(resolve(dir, "gallery.yaml"), stringify(config));
+  assert(
+    (
+      await req("/api/services/homeassistant/reload_core_config", {
+        method: "POST",
+        headers,
+      })
+    ).ok,
+    "Reload core config so Lovelace picks up gallery.yaml",
+  );
+  await delay(2000);
   manifest.views = views.map((view) => ({
     path: view.path,
     cards: view.cards.map((card) => ({
