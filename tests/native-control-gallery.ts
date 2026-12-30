@@ -74,29 +74,43 @@ async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
-  tileHost: Locator,
+  page: Page,
+  entityId: string,
   beforeUiLabel: string,
   label: string,
 ) {
-  const deadline = Date.now() + 20_000;
-  let lastText = beforeUiLabel;
-  while (Date.now() < deadline) {
-    lastText = phoneButtonRelativeLabelFromText(
-      await readPhoneButtonTileText(tileHost),
-    );
-    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
-    const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
-    const beforeWasUnset =
-      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-    const uiMoved =
-      showsRelative &&
-      (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
-    if (uiMoved) return lastText;
-    await delay(200);
-  }
-  assert.fail(
-    `${label}: button state UI did not show fresh relative time (last "${lastText}")`,
+  const relativeSource = await page.waitForFunction(
+    ({ entityId, beforeUi }) => {
+      const relative =
+        /\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|just\s+now|^now$/i;
+      for (const card of document.querySelectorAll("hui-tile-card")) {
+        const host = card as HTMLElement & { _config?: { entity?: string } };
+        if (host._config?.entity !== entityId) continue;
+        const text =
+          card.shadowRoot?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        const match = text.match(relative);
+        if (!match) continue;
+        const shown = match[0];
+        if (
+          beforeUi.length === 0 ||
+          /^unknown$/i.test(beforeUi) ||
+          shown !== beforeUi
+        ) {
+          return shown;
+        }
+      }
+      return null;
+    },
+    { entityId, beforeUi: beforeUiLabel },
+    { timeout: 20_000 },
   );
+  const afterUiLabel = String(await relativeSource.jsonValue());
+  assert.match(
+    afterUiLabel,
+    PHONE_RELATIVE_TIME,
+    `${label}: visible state shows relative last-press time`,
+  );
+  return afterUiLabel;
 }
 
 async function waitForInputButtonPressRecorded(
@@ -644,15 +658,11 @@ async function exercisePhoneInteractionMatrix(
     { entityId: entities.button, previousState: beforePress.state },
     { timeout: 15_000 },
   );
-  const afterUiLabel = await waitForPhoneButtonRelativeTimeUi(
-    buttonHost,
+  await waitForPhoneButtonRelativeTimeUi(
+    page,
+    entities.button,
     beforeUiLabel,
     pressLabel,
-  );
-  assert.match(
-    afterUiLabel,
-    PHONE_RELATIVE_TIME,
-    `${pressLabel}: visible state shows relative last-press time`,
   );
   assert.equal(
     await page.locator("hui-error-card").count(),
