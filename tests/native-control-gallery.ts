@@ -52,8 +52,7 @@ function phoneButtonRelativeLabelFromText(text: string): string {
   return match ? match[0] : text.trim();
 }
 
-async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
-  const tileHost = buttonTile.locator("xpath=ancestor::hui-tile-card[1]");
+async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
   const tileText = await tileHost.evaluate((tile) => {
     const visit = (root: Element | ShadowRoot): string => {
       for (const el of root.querySelectorAll(
@@ -70,23 +69,27 @@ async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
       }
       return "";
     };
-    const info = tile.querySelector("ha-tile-info");
-    const fromInfo = info ? visit(info) : "";
-    if (fromInfo) return fromInfo;
+    const roots: (Element | ShadowRoot)[] = [];
+    if (tile.shadowRoot) roots.push(tile.shadowRoot);
+    roots.push(tile);
+    for (const root of roots) {
+      const text = visit(root);
+      if (text) return text;
+    }
     return tile.textContent?.replace(/\s+/g, " ").trim() ?? "";
   });
   return phoneButtonRelativeLabelFromText(tileText) || tileText;
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
-  buttonTile: Locator,
+  tileHost: Locator,
   beforeUiLabel: string,
   label: string,
 ) {
   const deadline = Date.now() + 20_000;
   let lastText = beforeUiLabel;
   while (Date.now() < deadline) {
-    lastText = await readPhoneButtonStateLabel(buttonTile);
+    lastText = await readPhoneButtonStateLabel(tileHost);
     const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
     const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
     const beforeWasUnset =
@@ -251,14 +254,18 @@ function phoneLongSelectTile(page: Page) {
     .first();
 }
 
-function phoneTile(page: Page, label: string) {
+function phoneTileHost(page: Page, label: string) {
   return page
-    .locator("hui-tile-card ha-card")
+    .locator("hui-tile-card")
     .filter({
       has: page.getByText(label, { exact: true }),
       visible: true,
     })
     .first();
+}
+
+function phoneTile(page: Page, label: string) {
+  return phoneTileHost(page, label).locator("ha-card").first();
 }
 
 /** ha-control-* often expose disabled as a Lit property, not a host attribute. */
@@ -610,13 +617,14 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: leak status label matches entity state ${leakState}`,
   );
 
+  const buttonHost = phoneTileHost(page, "Phone Button");
   const buttonTile = phoneTile(page, "Phone Button");
   await assertPhoneTileVisible(buttonTile, mode, "Phone Button");
-  const buttonControl = buttonTile.locator(
+  const buttonControl = buttonHost.locator(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
-  const beforeUiLabel = await readPhoneButtonStateLabel(buttonTile);
+  const beforeUiLabel = await readPhoneButtonStateLabel(buttonHost);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
   await buttonControl.tap();
@@ -643,7 +651,7 @@ async function exercisePhoneInteractionMatrix(
     { timeout: 15_000 },
   );
   const afterUiLabel = await waitForPhoneButtonRelativeTimeUi(
-    buttonTile,
+    buttonHost,
     beforeUiLabel,
     pressLabel,
   );
