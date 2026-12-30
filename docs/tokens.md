@@ -70,5 +70,6 @@ not a dependency on Harborline Cards or a real household.
 HA's native tile controls currently hardcode a white selected glyph or text.
 Separate `harborline-native-*` state fill roles therefore preserve legibility
 against that foreground and the card surface; the general Harborline accent
-and status colors remain unchanged. Device-reported RGB light colors remain
+and status colors remain unchanged. Fan tiles use `harborline-native-fan` so
+numbered speed labels keep 4.5:1 contrast without lightening every info role. Device-reported RGB light colors remain
 under native HA control.

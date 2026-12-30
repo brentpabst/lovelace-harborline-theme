@@ -6,10 +6,292 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { stringify } from "yaml";
+import { contrastRatio } from "./contrast.ts";
 
 const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
+const NUMBERED_FAN_SPEED_COUNT = 4;
+const NUMBERED_FAN_OBJECT_ID = "numbered_fan_speed";
+const NUMBERED_FAN_UNIQUE_ID = "harborline_gallery_numbered_fan";
+const NUMBERED_FAN_BUTTON_MIN_WIDTH = 24;
+const PHONE_VIEWPORT = { width: 390, height: 844 };
+const NARROW_STRESS_VIEWPORT = { width: 100, height: 844 };
+const PHONE_TILE_MIN_WIDTH = 300;
+
+function assertFanFillContrast(
+  mode: string,
+  label: string,
+  foreground: string,
+  fill: string,
+  cardSurface: string,
+) {
+  assert(
+    contrastRatio(foreground, fill) >= 4.5,
+    `${mode}: ${label} label ${contrastRatio(foreground, fill).toFixed(2)}:1`,
+  );
+  assert(
+    contrastRatio(fill, cardSurface, cardSurface) >= 3,
+    `${mode}: ${label} fill on card ${contrastRatio(fill, cardSurface, cardSurface).toFixed(2)}:1`,
+  );
+}
+
+async function assertReadableTileLabels(target: Locator, mode: string) {
+  const title = target.getByText("Numbered Fan Speed", { exact: true });
+  const stateLine = target.getByText("50%", { exact: true });
+  await title.waitFor({ state: "visible" });
+  await stateLine.waitFor({ state: "visible" });
+  const cardBox = await target.boundingBox();
+  assert(cardBox, `${mode}: numbered fan card bounding box`);
+  assert(
+    cardBox.width >= PHONE_TILE_MIN_WIDTH,
+    `${mode}: phone tile width ${cardBox.width}px`,
+  );
+  const titleBox = await title.boundingBox();
+  const stateBox = await stateLine.boundingBox();
+  assert(titleBox && stateBox, `${mode}: title/state bounding boxes`);
+  const within = (inner: { x: number; width: number }) =>
+    inner.x >= cardBox.x - 1 &&
+    inner.x + inner.width <= cardBox.x + cardBox.width + 1;
+  assert(within(titleBox), `${mode}: numbered fan title clips past tile`);
+  assert(within(stateBox), `${mode}: numbered fan state clips past tile`);
+  const noOverflow = await target.evaluate((element) => {
+    const nodes = element.querySelectorAll("*");
+    for (const node of nodes) {
+      const html = node as HTMLElement;
+      if (html.offsetParent === null && html !== element) continue;
+      if (html.scrollWidth > html.clientWidth + 1) return false;
+    }
+    return true;
+  });
+  assert(noOverflow, `${mode}: numbered fan tile has horizontal overflow`);
+}
+
+function isNumberedGalleryFan(entry: Entity): boolean {
+  if (!entry.entity_id.startsWith("fan.") || entry.state === "unavailable") {
+    return false;
+  }
+  if (entry.entity_id === `fan.${NUMBERED_FAN_OBJECT_ID}`) return true;
+  if (entry.attributes.unique_id === NUMBERED_FAN_UNIQUE_ID) return true;
+  return (
+    entry.attributes.friendly_name === "Numbered Fan Speed" &&
+    Number(entry.attributes.percentage_step) === 100 / NUMBERED_FAN_SPEED_COUNT
+  );
+}
+
+async function readSelectedFanButtonContrast(select: Locator) {
+  return select.evaluate((control) => {
+    const option = control.shadowRoot?.querySelector(
+      ".option.selected",
+    ) as HTMLElement | null;
+    if (!option) throw new Error("Missing selected numbered fan speed");
+    return {
+      text: option.textContent?.trim() ?? "",
+      foreground: getComputedStyle(option).color,
+      fill: getComputedStyle(option, "::before").backgroundColor,
+    };
+  });
+}
+
+async function waitForNumberedFanPhoneControl(
+  feature: Locator,
+  mode: string,
+  minFeatureWidth: number,
+) {
+  const deadline = Date.now() + 30_000;
+  let previous: "select" | "slider" | null = null;
+  let stableSamples = 0;
+  while (Date.now() < deadline) {
+    const kind = await feature.evaluate((host, minWidth) => {
+      const root = host.shadowRoot ?? host;
+      const width = host.getBoundingClientRect().width;
+      const hasSelect = root.querySelector("ha-control-select") !== null;
+      const hasSlider = root.querySelector("ha-control-slider") !== null;
+      if (width >= minWidth && hasSelect) return "select";
+      if (hasSlider) return "slider";
+      return "none";
+    }, minFeatureWidth);
+    if (kind === "select" || kind === "slider") {
+      if (kind === previous) {
+        stableSamples += 1;
+        if (stableSamples >= 2) return kind;
+      } else {
+        previous = kind;
+        stableSamples = 1;
+      }
+    } else {
+      previous = null;
+      stableSamples = 0;
+    }
+    await delay(250);
+  }
+  assert.fail(`${mode}: numbered fan phone control did not settle`);
+}
+
+async function readFanSliderActiveContrast(slider: Locator) {
+  return slider.evaluate((host) => {
+    const bar = host.shadowRoot?.querySelector(
+      ".slider-track-bar",
+    ) as HTMLElement | null;
+    if (!bar) throw new Error("Missing fan speed slider track");
+    const fill = getComputedStyle(bar).backgroundColor;
+    const handle = getComputedStyle(bar, "::after").backgroundColor;
+    return { fill, foreground: handle };
+  });
+}
+
+async function assertNumberedFanSpeedProof(
+  page: Page,
+  target: Locator,
+  mode: string,
+  outputDir: string,
+  manifestCaptures: unknown[],
+) {
+  const feature = target.locator("hui-fan-speed-card-feature");
+  const cardSurface = await target.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const speedButtonCount = Math.round(100 / 25) + 1;
+  const minFeatureWidth = speedButtonCount * NUMBERED_FAN_BUTTON_MIN_WIDTH;
+
+  await page.setViewportSize({ width: 1440, height: 1240 });
+  await target.scrollIntoViewIfNeeded();
+  const select = feature.locator("ha-control-select");
+  const buttonDeadline = Date.now() + 30_000;
+  let buttonsReady = false;
+  while (!buttonsReady && Date.now() < buttonDeadline) {
+    buttonsReady = await feature.evaluate((host, minWidth) => {
+      const root = host.shadowRoot ?? host;
+      return (
+        host.getBoundingClientRect().width >= minWidth &&
+        root.querySelector("ha-control-select") !== null
+      );
+    }, minFeatureWidth);
+    if (!buttonsReady) await delay(250);
+  }
+  assert(buttonsReady, `${mode}: numbered fan buttons did not fit`);
+  await select.waitFor({ state: "visible" });
+  const buttonMetrics = await readSelectedFanButtonContrast(select);
+  assert.equal(
+    buttonMetrics.text,
+    "2",
+    `${mode}: numbered fan at 50% should select speed 2`,
+  );
+  assertFanFillContrast(
+    mode,
+    "numbered fan",
+    buttonMetrics.foreground,
+    buttonMetrics.fill,
+    cardSurface,
+  );
+  const buttonsFile = `${mode}-lighting-numbered-fan-buttons.png`;
+  await target.screenshot({
+    path: resolve(outputDir, buttonsFile),
+    animations: "disabled",
+  });
+  manifestCaptures.push({
+    file: buttonsFile,
+    mode,
+    view: "lighting",
+    label: "Numbered Fan Speed",
+    kind: "control-numbered-buttons",
+  });
+
+  await page.setViewportSize(PHONE_VIEWPORT);
+  await target.scrollIntoViewIfNeeded();
+  await assertReadableTileLabels(target, mode);
+  const phoneSurface = await target.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const phoneControlKind = await waitForNumberedFanPhoneControl(
+    feature,
+    mode,
+    minFeatureWidth,
+  );
+  const phoneSelect = feature.locator("ha-control-select");
+  const phoneSlider = feature.locator("ha-control-slider");
+  if (phoneControlKind === "select") {
+    await phoneSelect.waitFor({ state: "visible" });
+    const phoneButtonMetrics = await readSelectedFanButtonContrast(phoneSelect);
+    assert.equal(
+      phoneButtonMetrics.text,
+      "2",
+      `${mode}: phone numbered fan at 50% should select speed 2`,
+    );
+    assertFanFillContrast(
+      mode,
+      "phone numbered fan",
+      phoneButtonMetrics.foreground,
+      phoneButtonMetrics.fill,
+      phoneSurface,
+    );
+  } else {
+    await phoneSlider.waitFor({ state: "visible" });
+    const phoneSliderMetrics = await readFanSliderActiveContrast(phoneSlider);
+    assert(
+      contrastRatio(phoneSliderMetrics.foreground, phoneSliderMetrics.fill) >=
+        4.5,
+      `${mode}: phone fan slider handle ${contrastRatio(phoneSliderMetrics.foreground, phoneSliderMetrics.fill).toFixed(2)}:1`,
+    );
+    assert(
+      contrastRatio(phoneSliderMetrics.fill, phoneSurface, phoneSurface) >= 3,
+      `${mode}: phone fan slider fill on card ${contrastRatio(phoneSliderMetrics.fill, phoneSurface, phoneSurface).toFixed(2)}:1`,
+    );
+  }
+  const mobileFile = `${mode}-lighting-numbered-fan-mobile.png`;
+  await target.screenshot({
+    path: resolve(outputDir, mobileFile),
+    animations: "disabled",
+  });
+  manifestCaptures.push({
+    file: mobileFile,
+    mode,
+    view: "lighting",
+    label: "Numbered Fan Speed (390×844)",
+    kind: "control-phone-numbered-fan",
+  });
+
+  await page.setViewportSize(NARROW_STRESS_VIEWPORT);
+  await target.scrollIntoViewIfNeeded();
+  const slider = feature.locator("ha-control-slider");
+  const sliderDeadline = Date.now() + 30_000;
+  let sliderReady = false;
+  while (!sliderReady && Date.now() < sliderDeadline) {
+    sliderReady = await feature.evaluate((host) => {
+      const root = host.shadowRoot ?? host;
+      return root.querySelector("ha-control-slider") !== null;
+    });
+    if (!sliderReady) await delay(250);
+  }
+  assert(sliderReady, `${mode}: fan speed narrow stress slider fallback`);
+  await slider.waitFor({ state: "visible" });
+  const sliderMetrics = await readFanSliderActiveContrast(slider);
+  const narrowSurface = await target.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  assert(
+    contrastRatio(sliderMetrics.foreground, sliderMetrics.fill) >= 4.5,
+    `${mode}: narrow stress slider handle ${contrastRatio(sliderMetrics.foreground, sliderMetrics.fill).toFixed(2)}:1`,
+  );
+  assert(
+    contrastRatio(sliderMetrics.fill, narrowSurface, narrowSurface) >= 3,
+    `${mode}: narrow stress slider fill on card ${contrastRatio(sliderMetrics.fill, narrowSurface, narrowSurface).toFixed(2)}:1`,
+  );
+  const stressFile = `${mode}-lighting-numbered-fan-narrow-stress.png`;
+  await target.screenshot({
+    path: resolve(outputDir, stressFile),
+    animations: "disabled",
+  });
+  manifestCaptures.push({
+    file: stressFile,
+    mode,
+    view: "lighting",
+    label: "Numbered Fan Speed (100px narrow stress)",
+    kind: "control-narrow-stress-slider",
+  });
+  await page.setViewportSize({ width: 1440, height: 1240 });
+}
+
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -95,7 +377,52 @@ try {
           step: 5,
           initial: 45,
         },
+        gallery_fan_pct: {
+          name: "Gallery fan percentage",
+          min: 0,
+          max: 100,
+          step: 25,
+          initial: 50,
+          mode: "box",
+        },
       },
+      template: [
+        {
+          fan: [
+            {
+              name: "Numbered Fan Speed",
+              unique_id: NUMBERED_FAN_UNIQUE_ID,
+              default_entity_id: `fan.${NUMBERED_FAN_OBJECT_ID}`,
+              state:
+                "{{ states('input_number.gallery_fan_pct') | float(0) > 0 }}",
+              percentage:
+                "{{ states('input_number.gallery_fan_pct') | int(0) }}",
+              speed_count: NUMBERED_FAN_SPEED_COUNT,
+              turn_on: [
+                {
+                  action: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: 50 },
+                },
+              ],
+              turn_off: [
+                {
+                  action: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: 0 },
+                },
+              ],
+              set_percentage: [
+                {
+                  action: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: "{{ percentage }}" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
       input_button: { gallery_press: { name: "Sample Button" } },
       // default_config initializes the scene and script components before the
       // demo integration's late setup, so give the gallery real local fixtures.
@@ -296,6 +623,66 @@ try {
       ),
   );
   assert.deepEqual(missing, [], "Demo controls missing");
+  let numberedFan: Entity | undefined;
+  const fanDeadline = Date.now() + 120_000;
+  while (Date.now() < fanDeadline) {
+    states = (await (await req("/api/states", { headers })).json()) as Entity[];
+    numberedFan = states.find(isNumberedGalleryFan);
+    if (numberedFan && Number(numberedFan.attributes.percentage) === 50) break;
+    await delay(1000);
+  }
+  if (!numberedFan) {
+    const fans = states
+      .filter((entry) => entry.entity_id.startsWith("fan."))
+      .map((entry) => ({
+        entity_id: entry.entity_id,
+        state: entry.state,
+        friendly_name: entry.attributes.friendly_name,
+        percentage: entry.attributes.percentage,
+        percentage_step: entry.attributes.percentage_step,
+        unique_id: entry.attributes.unique_id,
+      }));
+    assert(numberedFan, `Numbered fan fixture: ${JSON.stringify(fans)}`);
+  }
+  assert(numberedFan, "Numbered fan fixture");
+  const numberedFanEntity = numberedFan.entity_id;
+  if (Number(numberedFan.attributes.percentage) !== 50) {
+    assert(
+      (
+        await req(
+          "/api/services/input_number/set_value",
+          json(
+            { entity_id: "input_number.gallery_fan_pct", value: 50 },
+            headers,
+          ),
+        )
+      ).ok,
+      "Gallery fan percentage fixture",
+    );
+    const syncDeadline = Date.now() + 30_000;
+    while (Date.now() < syncDeadline) {
+      states = (await (
+        await req("/api/states", { headers })
+      ).json()) as Entity[];
+      numberedFan = states.find(
+        (entry) => entry.entity_id === numberedFanEntity,
+      );
+      if (numberedFan && Number(numberedFan.attributes.percentage) === 50) {
+        break;
+      }
+      await delay(500);
+    }
+    assert(numberedFan, "Numbered fan percentage sync");
+    assert.equal(Number(numberedFan.attributes.percentage), 50);
+  }
+  assert(numberedFan, "Numbered fan fixture");
+  assert.equal(numberedFan.state, "on");
+  assert.equal(Number(numberedFan.attributes.percentage_step), 25);
+  assert.equal(
+    Math.round(100 / Number(numberedFan.attributes.percentage_step)),
+    NUMBERED_FAN_SPEED_COUNT,
+  );
+  assert.equal(Number(numberedFan.attributes.percentage), 50);
   const entity = (domain: string, test: (e: Entity) => boolean = () => true) =>
     states
       .filter(
@@ -381,6 +768,15 @@ try {
         tile("switch", "Power Switch", [feature("toggle")]),
         tile("input_boolean", "Boolean Toggle", [feature("toggle")]),
         tile("fan", "Fan Speed", [feature("fan-speed")], supported(1)),
+        {
+          type: "tile",
+          name: "Numbered Fan Speed",
+          entity: numberedFanEntity,
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("fan-speed")],
+        },
         tile(
           "fan",
           "Fan Speed Slider",
@@ -871,6 +1267,15 @@ try {
             label,
             kind: "control",
           });
+          if (label === "Numbered Fan Speed") {
+            await assertNumberedFanSpeedProof(
+              page,
+              target,
+              mode,
+              output,
+              manifest.captures as unknown[],
+            );
+          }
         }
         // Native More Info dialog, not custom card markup.
         // Open the actual HA dialog through its standard native event. This
