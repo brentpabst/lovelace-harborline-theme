@@ -17,15 +17,14 @@ const WATER_HEATER_STATE_PROOF = [
   { operation: "high_demand", nativeRole: "harborline-native-warning" },
 ] as const;
 
-function normalizeCssColor(color: string) {
-  return color.replace(/\s+/g, "").toLowerCase();
-}
-
 async function assertWaterHeaterSyntheticStateColors(
   page: Page,
   target: Locator,
   entityId: string,
   mode: string,
+  viewPath: string,
+  outputDir: string,
+  manifestCaptures: unknown[],
 ) {
   for (const { operation, nativeRole } of WATER_HEATER_STATE_PROOF) {
     await page.evaluate(
@@ -58,41 +57,69 @@ async function assertWaterHeaterSyntheticStateColors(
     );
     await delay(500);
     const tokenName = `state-water_heater-${operation}-color`;
-    const themed = await page.evaluate(
-      ({ tokenName, nativeRole }) => {
+    const colors = await target.evaluate(
+      (card, { tokenName, nativeRole }) => {
+        function canonical(cssColor: string) {
+          if (!cssColor) throw new Error("Missing CSS color to canonicalize");
+          const probe = document.createElement("span");
+          probe.style.color = cssColor;
+          document.documentElement.appendChild(probe);
+          const normalized = getComputedStyle(probe).color
+            .replace(/\s+/g, "")
+            .toLowerCase();
+          probe.remove();
+          return normalized;
+        }
         const root = document.documentElement;
-        const stateColor = getComputedStyle(root)
+        const stateRaw = getComputedStyle(root)
           .getPropertyValue(`--${tokenName}`)
           .trim();
-        const roleColor = getComputedStyle(root)
+        const roleRaw = getComputedStyle(root)
           .getPropertyValue(`--${nativeRole}`)
           .trim();
-        return { stateColor, roleColor };
+        const icon =
+          card.querySelector("state-badge") ??
+          card.querySelector("ha-state-icon");
+        const iconRaw = icon ? getComputedStyle(icon).color : "";
+        return {
+          stateToken: canonical(stateRaw),
+          nativeRole: canonical(roleRaw),
+          icon: iconRaw ? canonical(iconRaw) : "",
+        };
       },
       { tokenName, nativeRole },
     );
-    assert(
-      themed.stateColor,
-      `${mode} ${operation}: theme variable --${tokenName} must be defined`,
-    );
+    assert(colors.stateToken, `${mode} ${operation}: --${tokenName}`);
+    assert(colors.icon, `${mode} ${operation}: tile state icon color`);
     assert.equal(
-      normalizeCssColor(themed.stateColor),
-      normalizeCssColor(themed.roleColor),
+      colors.stateToken,
+      colors.nativeRole,
       `${mode} ${operation}: state token should resolve the native palette role`,
     );
-    const iconColor = await target.evaluate((card) => {
-      const icon =
-        card.querySelector("state-badge") ?? card.querySelector("ha-state-icon");
-      return icon ? getComputedStyle(icon).color : null;
-    });
-    assert(iconColor, `${mode} ${operation}: tile state icon color`);
     assert.equal(
-      normalizeCssColor(iconColor),
-      normalizeCssColor(themed.stateColor),
+      colors.icon,
+      colors.stateToken,
       `${mode} ${operation}: tile icon should use the themed state color`,
     );
+    const file = `${mode}-${viewPath}-water-heater-${operation}.png`;
+    await target.screenshot({
+      path: resolve(outputDir, file),
+      animations: "disabled",
+    });
+    manifestCaptures.push({
+      file,
+      mode,
+      view: viewPath,
+      label: "Water Heater",
+      operation,
+      stateToken: tokenName,
+      nativeRole,
+      colors,
+      kind: "control-water-heater-state",
+    });
   }
 }
+
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -942,6 +969,9 @@ try {
               target,
               String(card.entity),
               mode,
+              view.path,
+              output,
+              manifest.captures as unknown[],
             );
           }
           const file =
