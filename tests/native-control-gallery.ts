@@ -71,13 +71,39 @@ function phoneButtonRelativeLabelFromText(text: string): string {
   return match ? match[0] : text.trim();
 }
 
+function phoneButtonRelativePatternSource(): string {
+  return PHONE_RELATIVE_TIME.source;
+}
+
+async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
+  return tile.evaluate((el, patternSource: string) => {
+    const relative = new RegExp(patternSource, "i");
+    const walk = (root: Element | ShadowRoot): string => {
+      if (root instanceof Element && root.shadowRoot) {
+        const fromShadow = walk(root.shadowRoot);
+        if (fromShadow.length > 0) return fromShadow;
+      }
+      if (root instanceof Element) {
+        const text = root.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        const match = text.match(relative);
+        if (match?.[0]) return match[0];
+      }
+      const parent = root instanceof ShadowRoot ? root : root;
+      for (const child of parent.children) {
+        if (child instanceof Element) {
+          const found = walk(child);
+          if (found.length > 0) return found;
+        }
+      }
+      return "";
+    };
+    return walk(el);
+  }, phoneButtonRelativePatternSource());
+}
+
 async function readPhoneButtonStateLabel(tile: Locator): Promise<string> {
-  const relative = tile.getByText(PHONE_RELATIVE_TIME);
-  if ((await relative.count()) > 0) {
-    return phoneButtonRelativeLabelFromText(
-      (await relative.first().innerText()).trim(),
-    );
-  }
+  const relativeLabel = await readPhoneButtonRelativeFromTile(tile);
+  if (relativeLabel.length > 0) return relativeLabel;
   const display = tile.locator("state-display").first();
   if ((await display.count()) > 0) {
     const displayText = await display.evaluate((el) =>
@@ -93,30 +119,35 @@ async function waitForPhoneButtonRelativeTimeUi(
   beforeUiLabel: string,
   label: string,
 ) {
-  const relative = tile.getByText(PHONE_RELATIVE_TIME);
   const deadline = Date.now() + 30_000;
   let lastText = beforeUiLabel;
   while (Date.now() < deadline) {
-    if ((await relative.count()) > 0) {
-      lastText = phoneButtonRelativeLabelFromText(
-        (await relative.first().innerText()).trim(),
-      );
-      const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
-      const beforeWasUnset =
-        beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-      const uiMoved =
-        showsRelative &&
-        (beforeWasUnset ||
-          !PHONE_RELATIVE_TIME.test(beforeUiLabel) ||
-          lastText !== beforeUiLabel);
-      if (uiMoved) {
-        assert.match(
-          lastText,
-          PHONE_RELATIVE_TIME,
-          `${label}: visible state shows relative last-press time`,
+    lastText = await readPhoneButtonRelativeFromTile(tile);
+    if (lastText.length === 0) {
+      const display = tile.locator("state-display").first();
+      if ((await display.count()) > 0) {
+        lastText = phoneButtonRelativeLabelFromText(
+          await display.evaluate((el) =>
+            (el.textContent ?? "").replace(/\s+/g, " ").trim(),
+          ),
         );
-        return lastText;
       }
+    }
+    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+    const beforeWasUnset =
+      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
+    const uiMoved =
+      showsRelative &&
+      (beforeWasUnset ||
+        !PHONE_RELATIVE_TIME.test(beforeUiLabel) ||
+        lastText !== beforeUiLabel);
+    if (uiMoved) {
+      assert.match(
+        lastText,
+        PHONE_RELATIVE_TIME,
+        `${label}: visible state shows relative last-press time`,
+      );
+      return lastText;
     }
     await delay(200);
   }
