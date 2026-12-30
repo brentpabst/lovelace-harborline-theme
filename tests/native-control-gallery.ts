@@ -631,7 +631,7 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
-  const beforeUiLabel = await readPhoneButtonStateLabel(buttonHost);
+  const beforeUiLabel = await readPhoneButtonStateLabel(buttonTile);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
   await buttonControl.tap();
@@ -657,8 +657,8 @@ async function exercisePhoneInteractionMatrix(
     { entityId: entities.button, previousState: beforePress.state },
     { timeout: 15_000 },
   );
-  await buttonHost.scrollIntoViewIfNeeded();
-  await waitForPhoneButtonRelativeTimeUi(buttonHost, beforeUiLabel, pressLabel);
+  await buttonTile.scrollIntoViewIfNeeded();
+  await waitForPhoneButtonRelativeTimeUi(buttonTile, beforeUiLabel, pressLabel);
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
