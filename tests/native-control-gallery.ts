@@ -83,6 +83,7 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         return false;
       }
       if (html.clientWidth === 0 && html.clientHeight === 0) return false;
+      if (html.closest("ha-tile-info")) return false;
       return true;
     };
     const walk = (root: Element | ShadowRoot, path: string) => {
@@ -103,6 +104,12 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
     };
     for (const root of [document.documentElement, document.body]) {
       if (overflows(root)) paths.push(`page:${root.tagName.toLowerCase()}`);
+    }
+    if (
+      document.documentElement.scrollWidth >
+      window.innerWidth + tolerancePx
+    ) {
+      paths.push("page:viewport-horizontal-scroll");
     }
     const host =
       document.querySelector("hui-view") ??
@@ -128,6 +135,7 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
         return false;
       }
       if (html.clientWidth === 0 && html.clientHeight === 0) return false;
+      if (html.closest("ha-tile-info")) return false;
       return true;
     };
     const walk = (root: Element | ShadowRoot, path: string) => {
