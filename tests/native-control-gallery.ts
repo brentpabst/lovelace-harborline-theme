@@ -78,6 +78,30 @@ function phoneTile(page: Page, label: string) {
     .first();
 }
 
+/** ha-control-* often expose disabled as a Lit property, not a host attribute. */
+async function evaluateNativeControlDisabled(
+  control: Locator,
+): Promise<boolean> {
+  return control.evaluate((el) => {
+    const host = el as HTMLElement & { disabled?: boolean };
+    if (host.disabled === true) return true;
+    if (el.hasAttribute("disabled") || el.matches(":disabled")) return true;
+    const root = el.shadowRoot;
+    if (!root) return false;
+    const roleSwitch = root.querySelector('[role="switch"]');
+    if (roleSwitch instanceof HTMLElement) {
+      if (
+        roleSwitch.hasAttribute("disabled") ||
+        roleSwitch.matches(":disabled")
+      ) {
+        return true;
+      }
+      if (roleSwitch.getAttribute("aria-disabled") === "true") return true;
+    }
+    return root.querySelector("[disabled], [aria-disabled='true']") !== null;
+  });
+}
+
 async function applyHarborlineTheme(page: Page, mode: "light" | "dark") {
   await page.waitForFunction(() =>
     Boolean(
@@ -329,14 +353,10 @@ async function exercisePhoneInteractionMatrix(
     return app.hass?.states?.[entityId]?.state === "unavailable";
   }, entities.toggle);
   await delay(500);
-  const toggleDisabled = await toggleSwitch.evaluate((control) => {
-    if (control.hasAttribute("disabled")) return true;
-    const root = control.shadowRoot ?? control;
-    return (
-      root.querySelector("[disabled]") !== null || control.matches(":disabled")
-    );
-  });
-  assert(toggleDisabled, `${mode}: unavailable phone toggle is disabled`);
+  assert(
+    await evaluateNativeControlDisabled(toggleSwitch),
+    `${mode}: unavailable phone toggle is disabled`,
+  );
   await toggleTile
     .locator("state-display")
     .getByText(/unavailable/i)
