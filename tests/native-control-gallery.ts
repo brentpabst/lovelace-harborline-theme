@@ -6,10 +6,93 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { stringify } from "yaml";
 
 const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
+
+// homeassistant/core demo water_heater.py operation_list literals under test.
+const WATER_HEATER_STATE_PROOF = [
+  { operation: "heat_pump", nativeRole: "harborline-native-heat" },
+  { operation: "high_demand", nativeRole: "harborline-native-warning" },
+] as const;
+
+function normalizeCssColor(color: string) {
+  return color.replace(/\s+/g, "").toLowerCase();
+}
+
+async function assertWaterHeaterSyntheticStateColors(
+  page: Page,
+  target: Locator,
+  entityId: string,
+  mode: string,
+) {
+  for (const { operation, nativeRole } of WATER_HEATER_STATE_PROOF) {
+    await page.evaluate(
+      async ({ entityId, operation }) => {
+        const app = document.querySelector("home-assistant") as unknown as {
+          hass: {
+            callService: (
+              domain: string,
+              service: string,
+              data: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        };
+        await app.hass.callService("water_heater", "set_operation_mode", {
+          entity_id: entityId,
+          operation_mode: operation,
+        });
+      },
+      { entityId, operation },
+    );
+    await page.waitForFunction(
+      ({ entityId, operation }) => {
+        const app = document.querySelector("home-assistant") as unknown as {
+          hass?: { states?: Record<string, { state: string }> };
+        };
+        return app.hass?.states?.[entityId]?.state === operation;
+      },
+      { entityId, operation },
+      { timeout: 15_000 },
+    );
+    await delay(500);
+    const tokenName = `state-water_heater-${operation}-color`;
+    const themed = await page.evaluate(
+      ({ tokenName, nativeRole }) => {
+        const root = document.documentElement;
+        const stateColor = getComputedStyle(root)
+          .getPropertyValue(`--${tokenName}`)
+          .trim();
+        const roleColor = getComputedStyle(root)
+          .getPropertyValue(`--${nativeRole}`)
+          .trim();
+        return { stateColor, roleColor };
+      },
+      { tokenName, nativeRole },
+    );
+    assert(
+      themed.stateColor,
+      `${mode} ${operation}: theme variable --${tokenName} must be defined`,
+    );
+    assert.equal(
+      normalizeCssColor(themed.stateColor),
+      normalizeCssColor(themed.roleColor),
+      `${mode} ${operation}: state token should resolve the native palette role`,
+    );
+    const iconColor = await target.evaluate((card) => {
+      const icon =
+        card.querySelector("state-badge") ?? card.querySelector("ha-state-icon");
+      return icon ? getComputedStyle(icon).color : null;
+    });
+    assert(iconColor, `${mode} ${operation}: tile state icon color`);
+    assert.equal(
+      normalizeCssColor(iconColor),
+      normalizeCssColor(themed.stateColor),
+      `${mode} ${operation}: tile icon should use the themed state color`,
+    );
+  }
+}
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -851,6 +934,14 @@ try {
             assert(
               sizes.every((height) => height > 0),
               label + " hidden feature",
+            );
+          }
+          if (label === "Water Heater" && card.entity) {
+            await assertWaterHeaterSyntheticStateColors(
+              page,
+              target,
+              String(card.entity),
+              mode,
             );
           }
           const file =

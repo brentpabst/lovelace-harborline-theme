@@ -295,6 +295,64 @@ test("native color roles and RGB variants follow both Harborline modes", () => {
   }
 });
 
+// homeassistant/core demo water_heater.py operation_list literals.
+const DEMO_WATER_HEATER_OPERATIONS = [
+  "eco",
+  "electric",
+  "performance",
+  "high_demand",
+  "heat_pump",
+  "gas",
+  "off",
+] as const;
+
+// homeassistant/frontend color.globals.ts state-water_heater-*-color keys (minus "off").
+const HA_WATER_HEATER_STATE_OPERATIONS = [
+  "eco",
+  "electric",
+  "gas",
+  "heat_pump",
+  "high_demand",
+  "performance",
+] as const;
+
+test("water heater state color tokens use native operation literals", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const tokens = variables(
+    Object.fromEntries(
+      Object.entries(theme).filter(([key]) => key !== "modes"),
+    ),
+    "Harborline",
+  );
+  for (const operation of DEMO_WATER_HEATER_OPERATIONS) {
+    if (operation === "off") continue;
+    const key = `state-water_heater-${operation}-color`;
+    assert(
+      Object.hasOwn(tokens, key),
+      `Missing Harborline override for demo operation ${operation}`,
+    );
+  }
+  assert.equal(
+    tokens["state-water_heater-heat_pump-color"],
+    "var(--harborline-native-heat)",
+    "Heat pump palette role must stay on the native heat role.",
+  );
+  assert.equal(
+    tokens["state-water_heater-high_demand-color"],
+    "var(--harborline-native-warning)",
+    "High demand palette role must stay on the native warning role.",
+  );
+  for (const operation of HA_WATER_HEATER_STATE_OPERATIONS) {
+    const hyphenated = operation.replaceAll("_", "-");
+    if (hyphenated === operation) continue;
+    assert(
+      !Object.hasOwn(tokens, `state-water_heater-${hyphenated}-color`),
+      `Hyphenated token state-water_heater-${hyphenated}-color does not match HA state ${operation}`,
+    );
+  }
+});
+
 test("native state fills balance white selected control glyphs and card contrast", () => {
   const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
     .Harborline;
