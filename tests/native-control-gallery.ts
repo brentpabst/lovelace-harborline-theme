@@ -53,24 +53,11 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
-  const secondary = buttonTile
-    .locator("ha-tile-info .secondary, ha-tile-info [slot='secondary']")
-    .first();
-  if ((await secondary.count()) > 0) {
-    const secondaryText = (await secondary.innerText()).trim();
-    if (secondaryText.length > 0) {
-      return phoneButtonRelativeLabelFromText(secondaryText);
-    }
-  }
-  const display = buttonTile.locator("state-display").first();
-  if ((await display.count()) > 0) {
-    const displayText = (await display.innerText()).trim();
-    if (displayText.length > 0) {
-      return phoneButtonRelativeLabelFromText(displayText);
-    }
-  }
-  const tileText = (await buttonTile.innerText()).trim();
-  return phoneButtonRelativeLabelFromText(tileText);
+  const display = buttonTile.locator("ha-tile-info state-display").first();
+  const displayText = await display.evaluate(
+    (el) => el.textContent?.replace(/\s+/g, " ").trim() ?? "",
+  );
+  return phoneButtonRelativeLabelFromText(displayText) || displayText;
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
@@ -83,9 +70,12 @@ async function waitForPhoneButtonRelativeTimeUi(
   while (Date.now() < deadline) {
     lastText = await readPhoneButtonStateLabel(buttonTile);
     const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+    const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
+    const beforeWasUnset =
+      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
     const uiMoved =
       showsRelative &&
-      (lastText !== beforeUiLabel || !PHONE_RELATIVE_TIME.test(beforeUiLabel));
+      (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
     if (uiMoved) return lastText;
     await delay(200);
   }
