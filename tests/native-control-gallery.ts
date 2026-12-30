@@ -72,37 +72,51 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
+  const flattened = await tile.evaluate((root) => {
+    const parts: string[] = [];
+    const visit = (node: Element | ShadowRoot) => {
+      if (node instanceof Element && node.shadowRoot) {
+        visit(node.shadowRoot);
+      }
+      const container = node instanceof ShadowRoot ? node : node;
+      for (const child of container.childNodes) {
+        if (child instanceof Element) {
+          visit(child);
+        } else if (child.nodeType === Node.TEXT_NODE) {
+          const text = child.textContent?.trim();
+          if (text) parts.push(text);
+        }
+      }
+    };
+    visit(root);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  });
+  const fromWalk = phoneButtonRelativeLabelFromText(flattened);
+  if (PHONE_RELATIVE_TIME.test(fromWalk)) return fromWalk;
   const display = tile.locator("state-display").first();
-  const flattened =
-    (await display.count()) > 0
-      ? (await display.innerText()).replace(/\s+/g, " ").trim()
-      : (await tile.innerText()).replace(/\s+/g, " ").trim();
-  return phoneButtonRelativeLabelFromText(flattened);
+  if ((await display.count()) > 0) {
+    const displayText = (await display.innerText()).replace(/\s+/g, " ").trim();
+    const fromDisplay = phoneButtonRelativeLabelFromText(displayText);
+    if (PHONE_RELATIVE_TIME.test(fromDisplay)) return fromDisplay;
+  }
+  return fromWalk;
 }
 
 /** Caller must already confirm the press via REST and hass state. */
 async function waitForPhoneButtonRelativeTimeUi(tile: Locator, label: string) {
-  const display = tile.locator("state-display").first();
-  await display.waitFor({ state: "visible", timeout: 15_000 });
-  const relativeLine = display.getByText(PHONE_RELATIVE_TIME).first();
-  try {
-    await relativeLine.waitFor({ state: "visible", timeout: 15_000 });
-  } catch {
-    const last = await readPhoneButtonRelativeFromTile(tile);
-    assert.match(
-      last,
-      PHONE_RELATIVE_TIME,
-      `${label}: visible state shows relative last-press time (last "${last}")`,
-    );
-    return last;
+  const deadline = Date.now() + 15_000;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = await readPhoneButtonRelativeFromTile(tile);
+    if (PHONE_RELATIVE_TIME.test(last)) return last;
+    await delay(250);
   }
-  const text = (await relativeLine.innerText()).replace(/\s+/g, " ").trim();
-  const match = text.match(PHONE_RELATIVE_TIME);
-  assert.ok(
-    match?.[0],
-    `${label}: visible state shows relative last-press time`,
+  assert.match(
+    last,
+    PHONE_RELATIVE_TIME,
+    `${label}: visible state shows relative last-press time (last "${last}")`,
   );
-  return match[0];
+  return last;
 }
 
 async function waitForInputButtonPressRecorded(
