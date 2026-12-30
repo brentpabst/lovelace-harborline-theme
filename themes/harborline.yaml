@@ -163,9 +163,9 @@ Harborline:
   state-water_heater-eco-color: "var(--harborline-native-success)"
   state-water_heater-electric-color: "var(--harborline-native-warning)"
   state-water_heater-gas-color: "var(--harborline-native-heat)"
-  state-water_heater-heat-pump-color: "var(--harborline-native-heat)"
+  state-water_heater-heat_pump-color: "var(--harborline-native-heat)"
   state-water_heater-performance-color: "var(--harborline-native-warning)"
-  state-water_heater-high-demand-color: "var(--harborline-native-warning)"
+  state-water_heater-high_demand-color: "var(--harborline-native-warning)"
   state-valve-active-color: "var(--harborline-native-info)"
   modes:
     light:

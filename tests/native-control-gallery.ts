@@ -292,6 +292,115 @@ async function assertNumberedFanSpeedProof(
   await page.setViewportSize({ width: 1440, height: 1240 });
 }
 
+// homeassistant/core demo water_heater.py operation_list literals under test.
+const WATER_HEATER_STATE_PROOF = [
+  { operation: "heat_pump", nativeRole: "harborline-native-heat" },
+  { operation: "high_demand", nativeRole: "harborline-native-warning" },
+] as const;
+
+async function assertWaterHeaterSyntheticStateColors(
+  page: Page,
+  target: Locator,
+  entityId: string,
+  mode: string,
+  viewPath: string,
+  outputDir: string,
+  manifestCaptures: unknown[],
+) {
+  for (const { operation, nativeRole } of WATER_HEATER_STATE_PROOF) {
+    await page.evaluate(
+      async ({ entityId, operation }) => {
+        const app = document.querySelector("home-assistant") as unknown as {
+          hass: {
+            callService: (
+              domain: string,
+              service: string,
+              data: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        };
+        await app.hass.callService("water_heater", "set_operation_mode", {
+          entity_id: entityId,
+          operation_mode: operation,
+        });
+      },
+      { entityId, operation },
+    );
+    await page.waitForFunction(
+      ({ entityId, operation }) => {
+        const app = document.querySelector("home-assistant") as unknown as {
+          hass?: { states?: Record<string, { state: string }> };
+        };
+        return app.hass?.states?.[entityId]?.state === operation;
+      },
+      { entityId, operation },
+      { timeout: 15_000 },
+    );
+    await delay(500);
+    const tokenName = `state-water_heater-${operation}-color`;
+    const colors = await target.evaluate(
+      (card, { tokenName, nativeRole }) => {
+        function canonical(cssColor: string) {
+          if (!cssColor) throw new Error("Missing CSS color to canonicalize");
+          const probe = document.createElement("span");
+          probe.style.color = cssColor;
+          document.documentElement.appendChild(probe);
+          const normalized = getComputedStyle(probe)
+            .color.replace(/\s+/g, "")
+            .toLowerCase();
+          probe.remove();
+          return normalized;
+        }
+        const root = document.documentElement;
+        const stateRaw = getComputedStyle(root)
+          .getPropertyValue(`--${tokenName}`)
+          .trim();
+        const roleRaw = getComputedStyle(root)
+          .getPropertyValue(`--${nativeRole}`)
+          .trim();
+        const icon =
+          card.querySelector("state-badge") ??
+          card.querySelector("ha-state-icon");
+        const iconRaw = icon ? getComputedStyle(icon).color : "";
+        return {
+          stateToken: canonical(stateRaw),
+          nativeRole: canonical(roleRaw),
+          icon: iconRaw ? canonical(iconRaw) : "",
+        };
+      },
+      { tokenName, nativeRole },
+    );
+    assert(colors.stateToken, `${mode} ${operation}: --${tokenName}`);
+    assert(colors.icon, `${mode} ${operation}: tile state icon color`);
+    assert.equal(
+      colors.stateToken,
+      colors.nativeRole,
+      `${mode} ${operation}: state token should resolve the native palette role`,
+    );
+    assert.equal(
+      colors.icon,
+      colors.stateToken,
+      `${mode} ${operation}: tile icon should use the themed state color`,
+    );
+    const file = `${mode}-${viewPath}-water-heater-${operation}.png`;
+    await target.screenshot({
+      path: resolve(outputDir, file),
+      animations: "disabled",
+    });
+    manifestCaptures.push({
+      file,
+      mode,
+      view: viewPath,
+      label: "Water Heater",
+      operation,
+      stateToken: tokenName,
+      nativeRole,
+      colors,
+      kind: "control-water-heater-state",
+    });
+  }
+}
+
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -1247,6 +1356,17 @@ try {
             assert(
               sizes.every((height) => height > 0),
               label + " hidden feature",
+            );
+          }
+          if (label === "Water Heater" && card.entity) {
+            await assertWaterHeaterSyntheticStateColors(
+              page,
+              target,
+              String(card.entity),
+              mode,
+              view.path,
+              output,
+              manifest.captures as unknown[],
             );
           }
           const file =
