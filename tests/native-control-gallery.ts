@@ -265,22 +265,38 @@ async function exercisePhoneInteractionMatrix(
   assert(selectHostReady, `${mode}: phone select feature host`);
   const selectControl = selectFeature.locator("ha-control-select, ha-select");
   await selectControl.waitFor({ state: "visible" });
-  const awayButton = selectControl.getByRole("button", {
+  const awayOption = selectControl.getByRole("radio", {
     name: "Away",
     exact: true,
   });
-  await awayButton.waitFor({ state: "visible" });
-  await awayButton.tap();
+  await awayOption.waitFor({ state: "visible" });
+  await awayOption.tap();
   await waitForEntityState(
     req,
     headers,
     entities.select,
     "Away",
-    `${mode}: phone select tap`,
+    `${mode}: phone select touch`,
   );
   await selectTile.getByText("Away", { exact: false }).waitFor({
     state: "visible",
   });
+  await awayOption.focus();
+  const awayOptionFocused = await awayOption.evaluate((el) => {
+    if (el === document.activeElement) return true;
+    const root = el.getRootNode();
+    return root instanceof ShadowRoot && root.activeElement === el;
+  });
+  assert(awayOptionFocused, `${mode}: phone select option is keyboard focusable`);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press(" ");
+  await waitForEntityState(
+    req,
+    headers,
+    entities.select,
+    "Sleep",
+    `${mode}: phone select keyboard`,
+  );
 
   const sliderTile = phoneTile(page, "Phone Slider");
   await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
