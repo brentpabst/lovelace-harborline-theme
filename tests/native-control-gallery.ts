@@ -6,10 +6,331 @@ import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { stringify } from "yaml";
 
 const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
+const DESKTOP_VIEWPORT = { width: 1440, height: 1240 };
+const PHONE_VIEWPORT = { width: 390, height: 844 };
+const PHONE_TILE_MIN_WIDTH = 300;
+const PHONE_LONG_OPTION =
+  "Away with a deliberately long option label for narrow widths";
+
+type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
+
+async function readEntityState(
+  req: StateRequest,
+  headers: Record<string, string>,
+  entityId: string,
+): Promise<string> {
+  const response = await req("/api/states/" + encodeURIComponent(entityId), {
+    headers,
+  });
+  assert(response.ok, "State read " + entityId);
+  const body = (await response.json()) as {
+    state: string;
+  };
+  return body.state;
+}
+
+async function assertNoHorizontalOverflow(target: Locator, label: string) {
+  const ok = await target.evaluate((element) => {
+    const nodes = element.querySelectorAll("*");
+    for (const node of nodes) {
+      const html = node as HTMLElement;
+      if (html.offsetParent === null && html !== element) continue;
+      if (html.scrollWidth > html.clientWidth + 1) return false;
+    }
+    return element.scrollWidth <= element.clientWidth + 1;
+  });
+  assert(ok, label);
+}
+
+async function assertPhoneTileVisible(
+  target: Locator,
+  mode: string,
+  label: string,
+) {
+  await target.scrollIntoViewIfNeeded();
+  const box = await target.boundingBox();
+  assert(box, `${mode}: ${label} bounding box`);
+  assert(
+    box.width >= PHONE_TILE_MIN_WIDTH,
+    `${mode}: ${label} tile width ${box.width}px`,
+  );
+  await target.getByText(label, { exact: true }).waitFor({ state: "visible" });
+  await assertNoHorizontalOverflow(target, `${mode}: ${label} overflow`);
+}
+
+function phoneTile(page: Page, label: string) {
+  return page
+    .locator("hui-tile-card ha-card")
+    .filter({
+      has: page.getByText(label, { exact: true }),
+      visible: true,
+    })
+    .first();
+}
+
+async function applyHarborlineTheme(page: Page, mode: "light" | "dark") {
+  await page.waitForFunction(() =>
+    Boolean(
+      (
+        document.querySelector("home-assistant") as unknown as {
+          hass?: { connection?: unknown };
+        }
+      )?.hass?.connection,
+    ),
+  );
+  await page.evaluate(async (palette) => {
+    const app = document.querySelector("home-assistant") as unknown as {
+      hass: {
+        connection: {
+          sendMessagePromise: (
+            message: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      };
+    };
+    await app.hass.connection.sendMessagePromise({
+      type: "frontend/set_user_data",
+      key: "theme",
+      value: { theme: "Harborline", dark: palette === "dark" },
+    });
+  }, mode);
+  await page.waitForFunction((expected) => {
+    const app = document.querySelector("home-assistant") as unknown as {
+      hass?: {
+        selectedTheme?: { theme?: string; dark?: boolean };
+        themes?: { darkMode?: boolean };
+      };
+    };
+    return (
+      app.hass?.selectedTheme?.theme === "Harborline" &&
+      app.hass.themes?.darkMode === (expected === "dark")
+    );
+  }, mode);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function waitForEntityState(
+  req: StateRequest,
+  headers: Record<string, string>,
+  entityId: string,
+  expected: string,
+  label: string,
+) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if ((await readEntityState(req, headers, entityId)) === expected) return;
+    await delay(200);
+  }
+  assert.fail(label + " — entity " + entityId + " did not reach " + expected);
+}
+
+async function exercisePhoneInteractionMatrix(
+  page: Page,
+  origin: string,
+  mode: "light" | "dark",
+  req: StateRequest,
+  headers: Record<string, string>,
+  json: (body: unknown, headers?: Record<string, string>) => RequestInit,
+  phoneLeakEntityId: string,
+  outputDir: string,
+  manifestCaptures: unknown[],
+) {
+  const entities = {
+    toggle: "input_boolean.gallery_phone_toggle",
+    select: "input_select.gallery_phone_select",
+    slider: "input_number.gallery_phone_slider",
+    disabled: "input_number.gallery_phone_disabled",
+    button: "input_button.gallery_phone_press",
+    leak: phoneLeakEntityId,
+  };
+
+  assert(
+    (
+      await req(
+        "/api/services/input_boolean/turn_off",
+        json({ entity_id: entities.toggle }, headers),
+      )
+    ).ok,
+    "Reset phone toggle",
+  );
+  assert(
+    (
+      await req(
+        "/api/services/input_select/select_option",
+        json({ entity_id: entities.select, option: "Home" }, headers),
+      )
+    ).ok,
+    "Reset phone select",
+  );
+  assert(
+    (
+      await req(
+        "/api/services/input_number/set_value",
+        json({ entity_id: entities.slider, value: 45 }, headers),
+      )
+    ).ok,
+    "Reset phone slider",
+  );
+
+  await page.goto(origin + "/lovelace-gallery/phone-matrix");
+  await applyHarborlineTheme(page, mode);
+  await delay(500);
+
+  assert.equal(
+    await page.locator("hui-error-card").count(),
+    0,
+    `${mode}: phone-matrix native card errors`,
+  );
+
+  const toggleTile = phoneTile(page, "Phone Toggle");
+  await assertPhoneTileVisible(toggleTile, mode, "Phone Toggle");
+  const toggleSwitch = toggleTile.locator(
+    "hui-toggle-card-feature ha-control-switch",
+  );
+  await toggleSwitch.waitFor({ state: "visible" });
+  assert.equal(
+    await readEntityState(req, headers, entities.toggle),
+    "off",
+    `${mode}: phone toggle initial`,
+  );
+  await toggleSwitch.tap();
+  await waitForEntityState(
+    req,
+    headers,
+    entities.toggle,
+    "on",
+    `${mode}: phone toggle touch`,
+  );
+
+  await toggleSwitch.focus();
+  const toggleFocused = await toggleSwitch.evaluate((el) => {
+    if (el === document.activeElement) return true;
+    const root = el.getRootNode();
+    if (root instanceof ShadowRoot && root.activeElement === el) return true;
+    return el.shadowRoot?.activeElement !== null;
+  });
+  assert(toggleFocused, `${mode}: phone toggle is keyboard focusable`);
+  await page.keyboard.press(" ");
+  await waitForEntityState(
+    req,
+    headers,
+    entities.toggle,
+    "off",
+    `${mode}: phone toggle keyboard`,
+  );
+  await page.keyboard.press(" ");
+  await waitForEntityState(
+    req,
+    headers,
+    entities.toggle,
+    "on",
+    `${mode}: phone toggle keyboard activate`,
+  );
+
+  const selectTile = phoneTile(page, "Long Option Select");
+  await assertPhoneTileVisible(selectTile, mode, "Long Option Select");
+  const selectControl = selectTile.locator(
+    "hui-select-options-card-feature ha-control-select",
+  );
+  await selectControl.waitFor({ state: "visible" });
+  const longOption = selectControl.getByRole("button", {
+    name: PHONE_LONG_OPTION,
+  });
+  await longOption.waitFor({ state: "visible" });
+  await longOption.tap();
+  await waitForEntityState(
+    req,
+    headers,
+    entities.select,
+    PHONE_LONG_OPTION,
+    `${mode}: phone select tap`,
+  );
+  const selectedLong = await selectControl.evaluate((control, option) => {
+    const root = control.shadowRoot ?? control;
+    const selected = root.querySelector(".option.selected");
+    return selected?.textContent?.trim() === option;
+  }, PHONE_LONG_OPTION);
+  assert(selectedLong, `${mode}: phone select shows selected long option`);
+
+  const sliderTile = phoneTile(page, "Phone Slider");
+  await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
+  await sliderTile
+    .getByText("45", { exact: false })
+    .waitFor({ state: "visible" });
+  const sliderControl = sliderTile.locator(
+    "hui-numeric-input-card-feature ha-control-slider",
+  );
+  await sliderControl.waitFor({ state: "visible" });
+  const sliderBox = await sliderControl.boundingBox();
+  assert(sliderBox, `${mode}: phone slider bounding box`);
+  await page.touchscreen.tap(
+    sliderBox.x + sliderBox.width * 0.75,
+    sliderBox.y + sliderBox.height / 2,
+  );
+  await delay(500);
+  const sliderValue = Number(
+    await readEntityState(req, headers, entities.slider),
+  );
+  assert(
+    sliderValue > 45,
+    `${mode}: phone slider touch raised value from 45 to ${sliderValue}`,
+  );
+
+  const disabledTile = phoneTile(page, "Fixed Level");
+  await assertPhoneTileVisible(disabledTile, mode, "Fixed Level");
+  const disabledControl = disabledTile.locator(
+    "hui-numeric-input-card-feature ha-control-number, hui-numeric-input-card-feature ha-control-slider",
+  );
+  await disabledControl.waitFor({ state: "visible" });
+  const isDisabled = await disabledControl.evaluate((control) => {
+    const root = control.shadowRoot ?? control;
+    const input = root.querySelector("input, button, ha-textfield");
+    return (
+      control.hasAttribute("disabled") ||
+      root.querySelector("[disabled]") !== null ||
+      (input instanceof HTMLInputElement && input.disabled)
+    );
+  });
+  assert(isDisabled, `${mode}: fixed level control is disabled`);
+
+  const leakTile = phoneTile(page, "Leak Status");
+  await assertPhoneTileVisible(leakTile, mode, "Leak Status");
+  const leakState = await readEntityState(req, headers, entities.leak);
+  await leakTile.getByText(leakState, { exact: false }).waitFor({
+    state: "visible",
+  });
+
+  const buttonTile = phoneTile(page, "Phone Button");
+  await assertPhoneTileVisible(buttonTile, mode, "Phone Button");
+  const buttonControl = buttonTile.locator(
+    "hui-button-card-feature mwc-button, hui-button-card-feature ha-button",
+  );
+  await buttonControl.first().waitFor({ state: "visible" });
+  await buttonControl.first().tap();
+  await delay(300);
+  assert.equal(
+    await page.locator("hui-error-card").count(),
+    0,
+    `${mode}: phone button did not surface error card`,
+  );
+
+  const file = mode + "-phone-matrix.png";
+  await page.screenshot({
+    path: resolve(outputDir, file),
+    animations: "disabled",
+    fullPage: true,
+  });
+  manifestCaptures.push({
+    file,
+    mode,
+    view: "phone-matrix",
+    kind: "phone-interaction-dashboard",
+  });
+}
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -79,11 +400,17 @@ try {
       },
       input_boolean: {
         gallery_switch: { name: "Sample Toggle", initial: true },
+        gallery_phone_toggle: { name: "Phone Toggle", initial: false },
       },
       input_select: {
         gallery_select: {
           name: "Sample Options",
           options: ["Home", "Away", "Sleep"],
+          initial: "Home",
+        },
+        gallery_phone_select: {
+          name: "Phone Select",
+          options: ["Home", PHONE_LONG_OPTION, "Sleep"],
           initial: "Home",
         },
       },
@@ -95,8 +422,24 @@ try {
           step: 5,
           initial: 45,
         },
+        gallery_phone_slider: {
+          name: "Phone Slider",
+          min: 0,
+          max: 100,
+          step: 5,
+          initial: 45,
+        },
+        gallery_phone_disabled: {
+          name: "Fixed Level",
+          min: 60,
+          max: 60,
+          initial: 60,
+        },
       },
-      input_button: { gallery_press: { name: "Sample Button" } },
+      input_button: {
+        gallery_press: { name: "Sample Button" },
+        gallery_phone_press: { name: "Phone Button" },
+      },
       // default_config initializes the scene and script components before the
       // demo integration's late setup, so give the gallery real local fixtures.
       scene: [
@@ -617,7 +960,68 @@ try {
         },
       ],
     },
+    {
+      title: "Phone Interactions",
+      path: "phone-matrix",
+      cards: [
+        {
+          type: "tile",
+          name: "Phone Toggle",
+          entity: "input_boolean.gallery_phone_toggle",
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("toggle")],
+        },
+        {
+          type: "tile",
+          name: "Long Option Select",
+          entity: "input_select.gallery_phone_select",
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("select-options", { style: "buttons" })],
+        },
+        {
+          type: "tile",
+          name: "Phone Slider",
+          entity: "input_number.gallery_phone_slider",
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("numeric-input", { style: "slider" })],
+        },
+        {
+          type: "tile",
+          name: "Fixed Level",
+          entity: "input_number.gallery_phone_disabled",
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("numeric-input", { style: "slider" })],
+        },
+        tile(
+          "binary_sensor",
+          "Leak Status",
+          [],
+          (e) => e.attributes.device_class === "moisture",
+        ),
+        {
+          type: "tile",
+          name: "Phone Button",
+          entity: "input_button.gallery_phone_press",
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("button")],
+        },
+      ],
+    },
   ];
+  const phoneLeakEntityId = String(
+    views.at(-1)?.cards.find((card) => card.name === "Leak Status")?.entity,
+  );
+  assert(phoneLeakEntityId.startsWith("binary_sensor."), "Phone leak fixture");
   // Exercise enabled slider states on the official demo only. This origin
   // was created above on a randomized local Docker port, not a household.
   const lightIds = [
@@ -699,7 +1103,7 @@ try {
     for (const mode of ["light", "dark"] as const) {
       const context = await browser.newContext({
         storageState,
-        viewport: { width: 1440, height: 1240 },
+        viewport: DESKTOP_VIEWPORT,
         colorScheme: mode,
       });
       await context.route("**/*", (route) =>
@@ -745,7 +1149,9 @@ try {
           value: { theme: "Harborline", dark: mode === "dark" },
         });
       }, mode);
-      for (const view of views) {
+      for (const view of views.filter(
+        (entry) => entry.path !== "phone-matrix",
+      )) {
         await page.goto(origin + "/lovelace-gallery/" + view.path);
         const cards = page.locator("hui-card");
         const tiles = page
@@ -931,6 +1337,54 @@ try {
       }
       manifest[mode + "Errors"] = errors;
       await context.close();
+
+      const phoneErrors: string[] = [];
+      const phoneContext = await browser.newContext({
+        storageState,
+        viewport: PHONE_VIEWPORT,
+        colorScheme: mode,
+        hasTouch: true,
+        isMobile: true,
+      });
+      await phoneContext.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin
+          ? route.continue()
+          : route.abort(),
+      );
+      await phoneContext.addInitScript(
+        (dark) =>
+          localStorage.setItem(
+            "selectedTheme",
+            JSON.stringify({ theme: "Harborline", dark }),
+          ),
+        mode === "dark",
+      );
+      const phonePage = await phoneContext.newPage();
+      phonePage.on("pageerror", (error) => phoneErrors.push(error.message));
+      phonePage.setDefaultTimeout(30_000);
+      try {
+        await phonePage.goto(origin + "/lovelace-gallery/lighting");
+        await exercisePhoneInteractionMatrix(
+          phonePage,
+          origin,
+          mode,
+          req,
+          headers,
+          json,
+          phoneLeakEntityId,
+          output,
+          manifest.captures as unknown[],
+        );
+      } catch (error) {
+        await phonePage.screenshot({
+          path: resolve(output, "diagnostic-phone-" + mode + "-matrix.png"),
+        });
+        phoneErrors.push(String(error));
+        throw error;
+      } finally {
+        manifest[mode + "PhoneErrors"] = phoneErrors;
+        await phoneContext.close();
+      }
     }
   } finally {
     await browser.close();
@@ -941,6 +1395,16 @@ try {
   );
   assert.deepEqual(manifest.lightErrors, [], "Light rendering errors");
   assert.deepEqual(manifest.darkErrors, [], "Dark rendering errors");
+  assert.deepEqual(
+    manifest.lightPhoneErrors,
+    [],
+    "Light phone interaction errors",
+  );
+  assert.deepEqual(
+    manifest.darkPhoneErrors,
+    [],
+    "Dark phone interaction errors",
+  );
 } finally {
   if (container) docker("rm", "-f", name);
   if (network) docker("network", "rm", name);
