@@ -428,9 +428,10 @@ async function exercisePhoneInteractionMatrix(
     "Away",
     `${mode}: phone select touch`,
   );
-  await selectTile.getByText("Away", { exact: false }).waitFor({
-    state: "visible",
-  });
+  await selectTile
+    .locator("state-display")
+    .getByText("Away", { exact: true })
+    .waitFor({ state: "visible" });
   const sleepOption = selectControl.getByRole("radio", {
     name: "Sleep",
     exact: true,
