@@ -315,8 +315,8 @@ test("native state fills balance white selected control glyphs and card contrast
       "heat",
     ]) {
       const fill = tokens["harborline-native-" + role];
-      // Actual native controls hardcode white selected content; selection text
-      // needs 4.5, and domain-specific temperature glyphs need at least 3.
+      // Icon-only native state fills may keep the lighter info/heat palette; text
+      // uses dedicated roles such as harborline-native-fan (tested separately).
       const min = ["info", "heat"].includes(role) ? 3 : 4.5;
       assert(
         contrast(fill, "#FFFFFF") >= min,
@@ -328,4 +328,69 @@ test("native state fills balance white selected control glyphs and card contrast
       );
     }
   }
+});
+
+test("native fan active fill meets text contrast for numbered speed buttons", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const { modes, ...base } = theme;
+  const contrast = (a: string, b: string) => {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  assert.equal(
+    base["state-fan-active-color"],
+    "var(--harborline-native-fan)",
+    "Fan tiles must use the text-capable native fan role.",
+  );
+  for (const mode of ["light", "dark"]) {
+    const tokens = {
+      ...base,
+      ...modes[mode],
+    } as Record<string, string>;
+    const resolve = (name: string, visited = new Set<string>()): string => {
+      assert(!visited.has(name), `Circular dependency ${name}`);
+      visited.add(name);
+      const value = tokens[name];
+      assert(value, `Missing ${mode} ${name}`);
+      const reference = value.match(/^var\(--([\w-]+)\)$/);
+      return reference ? resolve(reference[1], visited) : value;
+    };
+    const fill = resolve("harborline-native-fan");
+    const surface = tokens["harborline-surface"];
+    assert(
+      contrast(fill, "#FFFFFF") >= 4.5,
+      `${mode} fan: selected speed label on fill ${fill}`,
+    );
+    assert(
+      contrast(fill, surface) >= 3,
+      `${mode} fan: active fill on card surface`,
+    );
+  }
+});
+
+test("numbered fan speeds at fifty percent use selected white foreground", () => {
+  const step = 25;
+  const percentage = 50;
+  const speedCount = Math.round(100 / step) + 1;
+  const speedIndex = Math.round(percentage / step);
+  const speeds =
+    speedCount <= 4
+      ? ["off", "low", "medium", "high"].slice(0, speedCount)
+      : [
+          "off",
+          ...Array.from({ length: speedCount - 1 }, (_, i) => `${i + 1}`),
+        ];
+  assert.deepEqual(speeds, ["off", "1", "2", "3", "4"]);
+  assert.equal(speeds[speedIndex], "2");
+  const selectedForeground = "#FFFFFF";
+  const darkInfoFill = "#6893BB";
+  const ratio =
+    (Math.max(luminance(selectedForeground), luminance(darkInfoFill)) + 0.05) /
+    (Math.min(luminance(selectedForeground), luminance(darkInfoFill)) + 0.05);
+  assert(
+    ratio < 4.5,
+    `Regression guard: dark info fill must not pass text contrast (${ratio.toFixed(2)}:1).`,
+  );
 });

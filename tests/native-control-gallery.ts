@@ -10,6 +10,35 @@ import { chromium } from "playwright";
 import { stringify } from "yaml";
 
 const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
+const numberedFanEntity = "fan.numbered_fan_speed";
+
+function parseRgb(color: string): [number, number, number] {
+  const hex = color.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const value = hex[1];
+    return [0, 2, 4].map((offset) =>
+      parseInt(value.slice(offset, offset + 2), 16),
+    ) as [number, number, number];
+  }
+  const rgb = color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)$/i);
+  assert(rgb, `Unrecognized color ${color}`);
+  return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+}
+
+function relativeLuminance(color: string): number {
+  const channels = parseRgb(color).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(fg: string, bg: string): number {
+  const a = relativeLuminance(fg);
+  const b = relativeLuminance(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
 const dir = await mkdtemp(resolve(tmpdir(), "harborline-theme-"));
 const output = resolve(".local/native-controls");
 await mkdir(output, { recursive: true });
@@ -95,7 +124,51 @@ try {
           step: 5,
           initial: 45,
         },
+        gallery_fan_pct: {
+          name: "Gallery fan percentage",
+          min: 0,
+          max: 100,
+          step: 25,
+          initial: 50,
+          mode: "box",
+        },
       },
+      template: [
+        {
+          fan: [
+            {
+              name: "Numbered Fan Speed",
+              unique_id: "harborline_gallery_numbered_fan",
+              state:
+                "{{ states('input_number.gallery_fan_pct') | float(0) > 0 }}",
+              percentage:
+                "{{ states('input_number.gallery_fan_pct') | int(0) }}",
+              percentage_step: 25,
+              turn_on: [
+                {
+                  service: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: 50 },
+                },
+              ],
+              turn_off: [
+                {
+                  service: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: 0 },
+                },
+              ],
+              set_percentage: [
+                {
+                  service: "input_number.set_value",
+                  target: { entity_id: "input_number.gallery_fan_pct" },
+                  data: { value: "{{ percentage }}" },
+                },
+              ],
+            },
+          ],
+        },
+      ],
       input_button: { gallery_press: { name: "Sample Button" } },
       // default_config initializes the scene and script components before the
       // demo integration's late setup, so give the gallery real local fixtures.
@@ -296,6 +369,12 @@ try {
       ),
   );
   assert.deepEqual(missing, [], "Demo controls missing");
+  const numberedFan = states.find(
+    (entry) => entry.entity_id === numberedFanEntity,
+  );
+  assert(numberedFan && numberedFan.state !== "unavailable", "Numbered fan");
+  assert.equal(numberedFan!.attributes.percentage_step, 25);
+  assert.equal(numberedFan!.attributes.percentage, 50);
   const entity = (domain: string, test: (e: Entity) => boolean = () => true) =>
     states
       .filter(
@@ -381,6 +460,15 @@ try {
         tile("switch", "Power Switch", [feature("toggle")]),
         tile("input_boolean", "Boolean Toggle", [feature("toggle")]),
         tile("fan", "Fan Speed", [feature("fan-speed")], supported(1)),
+        {
+          type: "tile",
+          name: "Numbered Fan Speed",
+          entity: numberedFanEntity,
+          tap_action: { action: "more-info" },
+          icon_tap_action: { action: "more-info" },
+          grid_options: { columns: 12, rows: "auto" },
+          features: [feature("fan-speed")],
+        },
         tile(
           "fan",
           "Fan Speed Slider",
@@ -871,6 +959,61 @@ try {
             label,
             kind: "control",
           });
+          if (label === "Numbered Fan Speed") {
+            const selected = target.locator(
+              "hui-fan-speed-card-feature ha-control-select",
+            );
+            const metrics = await selected.evaluate((control) => {
+              const option = control.shadowRoot?.querySelector(
+                ".option.selected",
+              ) as HTMLElement | null;
+              if (!option)
+                throw new Error("Missing selected numbered fan speed");
+              const text = option.textContent?.trim() ?? "";
+              const style = getComputedStyle(option);
+              const fill = getComputedStyle(option, "::before").backgroundColor;
+              return { text, foreground: style.color, fill };
+            });
+            assert.equal(
+              metrics.text,
+              "2",
+              `${mode}: numbered fan at 50% should select speed 2`,
+            );
+            const ratio = contrastRatio(metrics.foreground, metrics.fill);
+            assert(
+              ratio >= 4.5,
+              `${mode}: numbered fan selected label ${ratio.toFixed(2)}:1`,
+            );
+            await page.setViewportSize({ width: 390, height: 844 });
+            await target.scrollIntoViewIfNeeded();
+            await delay(400);
+            const mobileFile = mode + "-lighting-numbered-fan-mobile.png";
+            await target.screenshot({
+              path: resolve(output, mobileFile),
+              animations: "disabled",
+            });
+            (manifest.captures as unknown[]).push({
+              file: mobileFile,
+              mode,
+              view: view.path,
+              label,
+              kind: "control-mobile",
+            });
+            const mobileRatio = contrastRatio(
+              metrics.foreground,
+              await selected.evaluate((control) => {
+                const option = control.shadowRoot?.querySelector(
+                  ".option.selected",
+                ) as HTMLElement;
+                return getComputedStyle(option, "::before").backgroundColor;
+              }),
+            );
+            assert(
+              mobileRatio >= 4.5,
+              `${mode}: mobile numbered fan ${mobileRatio.toFixed(2)}:1`,
+            );
+            await page.setViewportSize({ width: 1440, height: 1240 });
+          }
         }
         // Native More Info dialog, not custom card markup.
         // Open the actual HA dialog through its standard native event. This

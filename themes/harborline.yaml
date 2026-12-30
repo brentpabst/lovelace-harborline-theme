@@ -91,7 +91,7 @@ Harborline:
   state-light-active-color: "var(--harborline-native-warning)"
   state-switch-active-color: "var(--harborline-native-primary)"
   state-input_boolean-active-color: "var(--harborline-native-primary)"
-  state-fan-active-color: "var(--harborline-native-info)"
+  state-fan-active-color: "var(--harborline-native-fan)"
   state-media_player-active-color: "var(--harborline-native-info)"
   state-climate-heat-color: "var(--harborline-native-heat)"
   state-climate-cool-color: "var(--harborline-native-info)"
@@ -166,6 +166,8 @@ Harborline:
       harborline-native-success: "#24664D"
       harborline-native-error: "#A82D36"
       harborline-native-info: "#1B5E9B"
+      # Numbered fan speeds render white labels; info is dark enough in light mode.
+      harborline-native-fan: "var(--harborline-native-info)"
       harborline-native-warning: "#865611"
       harborline-native-heat: "#9A3D27"
       ha-color-fill-danger-quiet-resting: "#F8E7E8"
@@ -288,6 +290,8 @@ Harborline:
       harborline-native-success: "#3F7C5E"
       harborline-native-error: "#B65A65"
       harborline-native-info: "#6893BB"
+      # Selected numbered fan labels need 4.5:1 on white; native primary meets that.
+      harborline-native-fan: "var(--harborline-native-primary)"
       harborline-native-warning: "#AE641F"
       harborline-native-heat: "#D17B5B"
       ha-color-fill-danger-quiet-resting: "#412830"
