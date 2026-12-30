@@ -355,6 +355,23 @@ async function exercisePhoneInteractionMatrix(
     );
   });
   assert(isDisabled, `${mode}: unavailable fixed level control is disabled`);
+  assert(
+    (
+      await req("/api/states/" + encodeURIComponent(entities.disabled), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "60" }),
+      })
+    ).ok,
+    "Restore fixed level after unavailable proof",
+  );
+  await waitForEntityState(
+    req,
+    headers,
+    entities.disabled,
+    "60",
+    `${mode}: fixed level restored`,
+  );
 
   const leakTile = phoneTile(page, "Leak Status");
   await assertPhoneTileVisible(leakTile, mode, "Leak Status");
@@ -384,7 +401,16 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
+  const pressResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/services/input_button/press") &&
+      response.request().method() === "POST",
+  );
   await buttonControl.tap();
+  assert(
+    (await pressResponse).ok(),
+    `${mode}: phone button press service succeeded`,
+  );
   await delay(300);
   assert.equal(
     await page.locator("hui-error-card").count(),
@@ -1458,7 +1484,13 @@ try {
         mode === "dark",
       );
       const phonePage = await phoneContext.newPage();
-      phonePage.on("pageerror", (error) => phoneErrors.push(error.message));
+      phonePage.on("pageerror", (error) => {
+        phoneErrors.push(error.message);
+        console.error(
+          mode + " phone pageerror:",
+          error.stack ?? error.message,
+        );
+      });
       phonePage.setDefaultTimeout(30_000);
       try {
         await exercisePhoneInteractionMatrix(
