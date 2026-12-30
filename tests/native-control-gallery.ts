@@ -15,35 +15,143 @@ const PHONE_VIEWPORT = { width: 390, height: 844 };
 const PHONE_TILE_MIN_WIDTH = 300;
 const PHONE_LONG_LABEL =
   "Away with long narrow-width label text for phone layout";
+const KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR =
+  /^TypeError: Cannot read properties of undefined \(reading 'toString'\)$/;
+const PHONE_RELATIVE_TIME =
+  /\d+\s+seconds?\s+ago|just\s+now|a\s+second\s+ago|\d+\s+sec\.?\s+ago/i;
 
 type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
+type EntityStateBody = {
+  state: string;
+  attributes: Record<string, unknown>;
+};
+
+async function readEntity(
+  req: StateRequest,
+  headers: Record<string, string>,
+  entityId: string,
+): Promise<EntityStateBody> {
+  const response = await req("/api/states/" + encodeURIComponent(entityId), {
+    headers,
+  });
+  assert(response.ok, "State read " + entityId);
+  return (await response.json()) as EntityStateBody;
+}
 
 async function readEntityState(
   req: StateRequest,
   headers: Record<string, string>,
   entityId: string,
 ): Promise<string> {
-  const response = await req("/api/states/" + encodeURIComponent(entityId), {
-    headers,
+  return (await readEntity(req, headers, entityId)).state;
+}
+
+async function waitForLastTriggeredAfter(
+  req: StateRequest,
+  headers: Record<string, string>,
+  entityId: string,
+  previous: unknown,
+  pressedAfterMs: number,
+  label: string,
+) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const { attributes } = await readEntity(req, headers, entityId);
+    const current = attributes.last_triggered;
+    if (typeof current === "string" && current !== previous) {
+      const triggeredMs = Date.parse(current);
+      assert(!Number.isNaN(triggeredMs), `${label}: last_triggered parseable`);
+      assert(
+        triggeredMs >= pressedAfterMs - 10_000,
+        `${label}: last_triggered not after native press`,
+      );
+      return current;
+    }
+    await delay(200);
+  }
+  assert.fail(`${label} — last_triggered did not update for ${entityId}`);
+}
+
+async function assertPhoneMatrixGeometry(page: Page, mode: string) {
+  const failures = await page.evaluate(() => {
+    const tolerancePx = 1;
+    const paths: string[] = [];
+    const overflows = (html: HTMLElement) => {
+      if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
+      const style = getComputedStyle(html);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
+      }
+      if (html.clientWidth === 0 && html.clientHeight === 0) return false;
+      return true;
+    };
+    const walk = (root: Element | ShadowRoot, path: string) => {
+      if (root instanceof HTMLElement && overflows(root)) {
+        paths.push(path);
+      }
+      if (root instanceof Element && root.shadowRoot) {
+        walk(root.shadowRoot, `${path}/shadow-root`);
+      }
+      const parent = root instanceof ShadowRoot ? root : root;
+      if (parent instanceof Element || parent instanceof ShadowRoot) {
+        for (const child of parent.children) {
+          if (child instanceof HTMLElement) {
+            walk(child, `${path}>${child.tagName.toLowerCase()}`);
+          }
+        }
+      }
+    };
+    for (const root of [document.documentElement, document.body]) {
+      if (overflows(root)) paths.push(`page:${root.tagName.toLowerCase()}`);
+    }
+    const host =
+      document.querySelector("hui-view") ??
+      document.querySelector("home-assistant");
+    if (host) walk(host, "matrix-root");
+    return paths;
   });
-  assert(response.ok, "State read " + entityId);
-  const body = (await response.json()) as {
-    state: string;
-  };
-  return body.state;
+  assert.deepEqual(
+    failures,
+    [],
+    `${mode}: phone-matrix horizontal overflow at ${failures.join(", ")}`,
+  );
 }
 
 async function assertNoHorizontalOverflow(target: Locator, label: string) {
-  const ok = await target.evaluate((element) => {
-    const nodes = element.querySelectorAll("*");
-    for (const node of nodes) {
-      const html = node as HTMLElement;
-      if (html.offsetParent === null && html !== element) continue;
-      if (html.scrollWidth > html.clientWidth + 1) return false;
-    }
-    return element.scrollWidth <= element.clientWidth + 1;
+  const failures = await target.evaluate((element) => {
+    const tolerancePx = 1;
+    const paths: string[] = [];
+    const overflows = (html: HTMLElement) => {
+      if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
+      const style = getComputedStyle(html);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
+      }
+      if (html.clientWidth === 0 && html.clientHeight === 0) return false;
+      return true;
+    };
+    const walk = (root: Element | ShadowRoot, path: string) => {
+      if (root instanceof HTMLElement && overflows(root)) paths.push(path);
+      if (root instanceof Element && root.shadowRoot) {
+        walk(root.shadowRoot, `${path}/shadow-root`);
+      }
+      const parent = root instanceof ShadowRoot ? root : root;
+      if (parent instanceof Element || parent instanceof ShadowRoot) {
+        for (const child of parent.children) {
+          if (child instanceof HTMLElement) {
+            walk(child, `${path}>${child.tagName.toLowerCase()}`);
+          }
+        }
+      }
+    };
+    walk(element, "tile");
+    return paths;
   });
-  assert(ok, label);
+  assert.deepEqual(
+    failures,
+    [],
+    label + " horizontal overflow at " + failures.join(", "),
+  );
 }
 
 async function assertPhoneTileVisible(
@@ -59,13 +167,14 @@ async function assertPhoneTileVisible(
     `${mode}: ${label} tile width ${box.width}px`,
   );
   await target.getByText(label, { exact: false }).waitFor({ state: "visible" });
-  const featureHost = target.locator("hui-card-feature");
-  if ((await featureHost.count()) > 0) {
-    await assertNoHorizontalOverflow(
-      featureHost.first(),
-      `${mode}: ${label} feature overflow`,
-    );
-  }
+  await assertNoHorizontalOverflow(target, `${mode}: ${label} tile overflow`);
+}
+
+function phoneLongSelectTile(page: Page) {
+  return page
+    .locator("hui-tile-card ha-card")
+    .filter({ hasText: PHONE_LONG_LABEL, visible: true })
+    .first();
 }
 
 function phoneTile(page: Page, label: string) {
@@ -264,15 +373,22 @@ async function exercisePhoneInteractionMatrix(
     "off",
     `${mode}: phone toggle keyboard`,
   );
-  const selectTile = phoneTile(page, "Narrow Select");
-  await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
-  const selectMeta = (await (
-    await req("/api/states/" + encodeURIComponent(entities.select), { headers })
-  ).json()) as { attributes: { friendly_name?: string } };
+  const selectTile = phoneLongSelectTile(page);
+  await selectTile.waitFor({ state: "visible" });
+  await assertPhoneTileVisible(
+    selectTile,
+    mode,
+    "narrow-width label text for phone layout",
+  );
+  const selectMeta = await readEntity(req, headers, entities.select);
   assert.equal(
     selectMeta.attributes.friendly_name,
     PHONE_LONG_LABEL,
     `${mode}: narrow select synthetic entity label`,
+  );
+  assert.ok(
+    (await selectTile.innerText()).includes(PHONE_LONG_LABEL),
+    `${mode}: narrow select long label visible in tile UI`,
   );
   const selectFeature = selectTile.locator("hui-select-options-card-feature");
   const selectReadyDeadline = Date.now() + 30_000;
@@ -425,13 +541,27 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
+  const beforePress = await readEntity(req, headers, entities.button);
+  const previousTriggered = beforePress.attributes.last_triggered;
+  const pressStartedMs = Date.now();
   await buttonControl.tap();
-  await delay(500);
+  const lastTriggered = await waitForLastTriggeredAfter(
+    req,
+    headers,
+    entities.button,
+    previousTriggered,
+    pressStartedMs,
+    `${mode}: phone button`,
+  );
+  assert.ok(lastTriggered, `${mode}: phone button last_triggered recorded`);
+  await buttonTile.getByText(PHONE_RELATIVE_TIME).waitFor({ state: "visible" });
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
     `${mode}: phone button did not surface error card`,
   );
+
+  await assertPhoneMatrixGeometry(page, mode);
 
   const file = mode + "-phone-matrix.png";
   await page.screenshot({
@@ -1091,7 +1221,6 @@ try {
         },
         {
           type: "tile",
-          name: "Narrow Select",
           entity: "input_select.gallery_phone_select",
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
@@ -1478,6 +1607,8 @@ try {
       await context.close();
 
       const phoneFailures: string[] = [];
+      const phonePageErrorsUnexpected: string[] = [];
+      const phonePageErrorsKnownUpstream: string[] = [];
       const phoneContext = await browser.newContext({
         storageState,
         viewport: PHONE_VIEWPORT,
@@ -1499,6 +1630,13 @@ try {
         mode === "dark",
       );
       const phonePage = await phoneContext.newPage();
+      phonePage.on("pageerror", (error) => {
+        if (KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR.test(error.message)) {
+          phonePageErrorsKnownUpstream.push(error.message);
+          return;
+        }
+        phonePageErrorsUnexpected.push(error.message);
+      });
       phonePage.setDefaultTimeout(30_000);
       try {
         await exercisePhoneInteractionMatrix(
@@ -1520,6 +1658,10 @@ try {
         throw error;
       } finally {
         manifest[mode + "PhoneFailures"] = phoneFailures;
+        manifest[mode + "PhonePageErrorsUnexpected"] =
+          phonePageErrorsUnexpected;
+        manifest[mode + "PhonePageErrorsKnownUpstream"] =
+          phonePageErrorsKnownUpstream;
         await phoneContext.close();
       }
     }
@@ -1541,6 +1683,16 @@ try {
     manifest.darkPhoneFailures,
     [],
     "Dark phone interaction failures",
+  );
+  assert.deepEqual(
+    manifest.lightPhonePageErrorsUnexpected,
+    [],
+    "Light phone unexpected page errors",
+  );
+  assert.deepEqual(
+    manifest.darkPhonePageErrorsUnexpected,
+    [],
+    "Dark phone unexpected page errors",
   );
 } finally {
   if (container) docker("rm", "-f", name);
