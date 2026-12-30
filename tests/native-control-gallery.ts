@@ -75,12 +75,14 @@ async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
 
 async function waitForPhoneButtonRelativeTimeUi(
   page: Page,
+  tileHost: Locator,
   entityId: string,
   beforeUiLabel: string,
   label: string,
 ) {
+  const beforeTileText = await readPhoneButtonTileText(tileHost);
   const relativeSource = await page.waitForFunction(
-    ({ entityId, beforeUi }) => {
+    ({ entityId, beforeUi, beforeTileText }) => {
       const relative =
         /\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|just\s+now|^now$/i;
       const title = "Phone Button";
@@ -104,20 +106,30 @@ async function waitForPhoneButtonRelativeTimeUi(
         if (host._config?.entity && host._config.entity !== entityId) {
           continue;
         }
-        const match = text.match(relative);
-        if (!match) continue;
-        const shown = match[0];
+        if (text === beforeTileText) continue;
+        const subtitle = text
+          .replace(title, "")
+          .replace(/\bpress\b/i, "")
+          .trim();
+        if (subtitle.length === 0 || /^unknown$/i.test(subtitle)) continue;
+        const match = subtitle.match(relative);
+        const relativeLabel = match?.[0] ?? subtitle;
         if (
-          beforeUi.length === 0 ||
-          /^unknown$/i.test(beforeUi) ||
-          shown !== beforeUi
+          relative.test(subtitle) &&
+          (beforeUi.length === 0 ||
+            /^unknown$/i.test(beforeUi) ||
+            relativeLabel !== beforeUi)
         ) {
-          return shown;
+          return relativeLabel;
         }
       }
       return null;
     },
-    { entityId, beforeUi: beforeUiLabel },
+    {
+      entityId,
+      beforeUi: beforeUiLabel,
+      beforeTileText,
+    },
     { timeout: 60_000 },
   );
   const afterUiLabel = String(await relativeSource.jsonValue());
@@ -676,6 +688,7 @@ async function exercisePhoneInteractionMatrix(
   );
   await waitForPhoneButtonRelativeTimeUi(
     page,
+    buttonHost,
     entities.button,
     beforeUiLabel,
     pressLabel,
