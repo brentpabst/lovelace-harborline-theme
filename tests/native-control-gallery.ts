@@ -53,18 +53,27 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
-  const tileText = await buttonTile.evaluate((card) => {
-    const info = card.querySelector("ha-tile-info");
-    const sources = [
-      info?.querySelector("state-display, ha-relative-time"),
-      info,
-      card,
-    ];
-    for (const source of sources) {
-      const text = source?.textContent?.replace(/\s+/g, " ").trim() ?? "";
-      if (text.length > 0) return text;
-    }
-    return "";
+  const tileHost = buttonTile.locator("xpath=ancestor::hui-tile-card[1]");
+  const tileText = await tileHost.evaluate((tile) => {
+    const visit = (root: Element | ShadowRoot): string => {
+      for (const el of root.querySelectorAll(
+        "ha-relative-time, state-display",
+      )) {
+        const text = el.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        if (text.length > 0) return text;
+      }
+      for (const el of root.querySelectorAll("*")) {
+        if (el instanceof HTMLElement && el.shadowRoot) {
+          const nested = visit(el.shadowRoot);
+          if (nested) return nested;
+        }
+      }
+      return "";
+    };
+    const info = tile.querySelector("ha-tile-info");
+    const fromInfo = info ? visit(info) : "";
+    if (fromInfo) return fromInfo;
+    return tile.textContent?.replace(/\s+/g, " ").trim() ?? "";
   });
   return phoneButtonRelativeLabelFromText(tileText) || tileText;
 }
@@ -607,7 +616,9 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
-  await buttonTile.locator("ha-tile-info").waitFor({ state: "visible" });
+  await buttonTile
+    .locator("xpath=ancestor::hui-tile-card[1] ha-tile-info")
+    .waitFor({ state: "visible" });
   const beforeUiLabel = await readPhoneButtonStateLabel(buttonTile);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
