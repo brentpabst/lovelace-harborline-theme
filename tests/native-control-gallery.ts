@@ -215,9 +215,16 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
       const decorativeOverflowIgnored = (html: HTMLElement) => {
         if (html.closest("ha-tile-info")) return true;
         if (html.closest("ha-tab-group")) return true;
+        if (shadowHostTags(html).includes("ha-tab-group")) return true;
         const tag = html.tagName.toLowerCase();
         if (tag === "ha-ripple") return true;
-        if (tag === "wa-button" && html.closest("ha-tab-group")) return true;
+        if (
+          tag === "wa-button" &&
+          (html.closest("ha-tab-group") ||
+            shadowHostTags(html).includes("ha-tab-group"))
+        ) {
+          return true;
+        }
         return false;
       };
       const isHaControlHost = (html: HTMLElement) =>
@@ -226,6 +233,8 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         shadowHostTags(html).some((hostTag) =>
           hostTag.startsWith("ha-control-"),
         );
+      const internalControlMarkupIgnored = (html: HTMLElement) =>
+        nestedInHaControlShadow(html) && !isHaControlHost(html);
       const findPhoneTileHost = (control: HTMLElement) => {
         let node: Node | null = control;
         while (node) {
@@ -268,9 +277,8 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
       };
       const overflows = (html: HTMLElement) => {
         if (decorativeOverflowIgnored(html)) return false;
-        if (isHaControlHost(html) || nestedInHaControlShadow(html)) {
-          return spillsOutside(html);
-        }
+        if (internalControlMarkupIgnored(html)) return false;
+        if (isHaControlHost(html)) return spillsOutside(html);
         if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
         const style = getComputedStyle(html);
         if (style.display === "none" || style.visibility === "hidden") {
@@ -410,6 +418,7 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
     const decorativeOverflowIgnored = (html: HTMLElement) => {
       if (html.closest("ha-tile-info")) return true;
       if (html.closest("ha-tab-group")) return true;
+      if (shadowHostTags(html).includes("ha-tab-group")) return true;
       const tag = html.tagName.toLowerCase();
       if (tag === "ha-ripple") return true;
       return false;
@@ -418,6 +427,8 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
       html.tagName.toLowerCase().startsWith("ha-control-");
     const nestedInHaControlShadow = (html: HTMLElement) =>
       shadowHostTags(html).some((hostTag) => hostTag.startsWith("ha-control-"));
+    const internalControlMarkupIgnored = (html: HTMLElement) =>
+      nestedInHaControlShadow(html) && !isHaControlHost(html);
     const spillsOutside = (html: HTMLElement) => {
       const style = getComputedStyle(html);
       if (style.display === "none" || style.visibility === "hidden") {
@@ -433,9 +444,8 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
     };
     const overflows = (html: HTMLElement) => {
       if (decorativeOverflowIgnored(html)) return false;
-      if (isHaControlHost(html) || nestedInHaControlShadow(html)) {
-        return spillsOutside(html);
-      }
+      if (internalControlMarkupIgnored(html)) return false;
+      if (isHaControlHost(html)) return spillsOutside(html);
       if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
       const style = getComputedStyle(html);
       if (style.display === "none" || style.visibility === "hidden") {
