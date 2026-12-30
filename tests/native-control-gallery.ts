@@ -83,11 +83,17 @@ async function waitForPhoneButtonRelativeTimeUi(
     ({ entityId, beforeUi }) => {
       const relative =
         /\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|just\s+now|^now$/i;
+      const title = "Phone Button";
       for (const card of document.querySelectorAll("hui-tile-card")) {
-        const host = card as HTMLElement & { _config?: { entity?: string } };
-        if (host._config?.entity !== entityId) continue;
         const text =
           card.shadowRoot?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+        if (!text.includes(title)) continue;
+        const host = card as HTMLElement & {
+          _config?: { entity?: string };
+        };
+        if (host._config?.entity && host._config.entity !== entityId) {
+          continue;
+        }
         const match = text.match(relative);
         if (!match) continue;
         const shown = match[0];
