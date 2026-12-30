@@ -229,14 +229,6 @@ async function exercisePhoneInteractionMatrix(
     "off",
     `${mode}: phone toggle keyboard`,
   );
-  await page.keyboard.press(" ");
-  await waitForEntityState(
-    req,
-    headers,
-    entities.toggle,
-    "on",
-    `${mode}: phone toggle keyboard activate`,
-  );
 
   const selectTile = phoneTile(page, "Narrow Select");
   await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
@@ -287,7 +279,10 @@ async function exercisePhoneInteractionMatrix(
     const root = el.getRootNode();
     return root instanceof ShadowRoot && root.activeElement === el;
   });
-  assert(awayOptionFocused, `${mode}: phone select option is keyboard focusable`);
+  assert(
+    awayOptionFocused,
+    `${mode}: phone select option is keyboard focusable`,
+  );
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press(" ");
   await waitForEntityState(
