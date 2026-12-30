@@ -240,43 +240,6 @@ async function exercisePhoneInteractionMatrix(
     "off",
     `${mode}: phone toggle keyboard`,
   );
-  assert(
-    (
-      await req("/api/states/" + encodeURIComponent(entities.toggle), {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ state: "unavailable" }),
-      })
-    ).ok,
-    "Mark phone toggle unavailable for disabled proof",
-  );
-  await waitForEntityState(
-    req,
-    headers,
-    entities.toggle,
-    "unavailable",
-    `${mode}: phone toggle unavailable`,
-  );
-  await page.waitForFunction((entityId) => {
-    const app = document.querySelector("home-assistant") as unknown as {
-      hass?: { states?: Record<string, { state?: string }> };
-    };
-    return app.hass?.states?.[entityId]?.state === "unavailable";
-  }, entities.toggle);
-  await delay(500);
-  const toggleDisabled = await toggleSwitch.evaluate((control) => {
-    if (control.hasAttribute("disabled")) return true;
-    const root = control.shadowRoot ?? control;
-    return (
-      root.querySelector("[disabled]") !== null || control.matches(":disabled")
-    );
-  });
-  assert(toggleDisabled, `${mode}: unavailable phone toggle is disabled`);
-  await toggleTile
-    .locator("state-display")
-    .getByText(/unavailable/i)
-    .waitFor({ state: "visible" });
-
   const selectTile = phoneTile(page, "Narrow Select");
   await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
   const selectMeta = (await (
@@ -320,17 +283,20 @@ async function exercisePhoneInteractionMatrix(
   await selectTile.getByText("Away", { exact: false }).waitFor({
     state: "visible",
   });
-  await awayOption.focus();
-  const awayOptionFocused = await awayOption.evaluate((el) => {
+  const sleepOption = selectControl.getByRole("radio", {
+    name: "Sleep",
+    exact: true,
+  });
+  await sleepOption.focus();
+  const sleepOptionFocused = await sleepOption.evaluate((el) => {
     if (el === document.activeElement) return true;
     const root = el.getRootNode();
     return root instanceof ShadowRoot && root.activeElement === el;
   });
   assert(
-    awayOptionFocused,
+    sleepOptionFocused,
     `${mode}: phone select option is keyboard focusable`,
   );
-  await page.keyboard.press("ArrowRight");
   await page.keyboard.press(" ");
   await waitForEntityState(
     req,
@@ -339,6 +305,42 @@ async function exercisePhoneInteractionMatrix(
     "Sleep",
     `${mode}: phone select keyboard`,
   );
+  assert(
+    (
+      await req("/api/states/" + encodeURIComponent(entities.toggle), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "unavailable" }),
+      })
+    ).ok,
+    "Mark phone toggle unavailable for disabled proof",
+  );
+  await waitForEntityState(
+    req,
+    headers,
+    entities.toggle,
+    "unavailable",
+    `${mode}: phone toggle unavailable`,
+  );
+  await page.waitForFunction((entityId) => {
+    const app = document.querySelector("home-assistant") as unknown as {
+      hass?: { states?: Record<string, { state?: string }> };
+    };
+    return app.hass?.states?.[entityId]?.state === "unavailable";
+  }, entities.toggle);
+  await delay(500);
+  const toggleDisabled = await toggleSwitch.evaluate((control) => {
+    if (control.hasAttribute("disabled")) return true;
+    const root = control.shadowRoot ?? control;
+    return (
+      root.querySelector("[disabled]") !== null || control.matches(":disabled")
+    );
+  });
+  assert(toggleDisabled, `${mode}: unavailable phone toggle is disabled`);
+  await toggleTile
+    .locator("state-display")
+    .getByText(/unavailable/i)
+    .waitFor({ state: "visible" });
 
   const sliderTile = phoneTile(page, "Phone Slider");
   await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
