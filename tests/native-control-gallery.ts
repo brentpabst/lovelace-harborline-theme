@@ -13,8 +13,8 @@ const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
 const DESKTOP_VIEWPORT = { width: 1440, height: 1240 };
 const PHONE_VIEWPORT = { width: 390, height: 844 };
 const PHONE_TILE_MIN_WIDTH = 300;
-const PHONE_LONG_OPTION =
-  "Away with a deliberately long option label for narrow widths";
+const PHONE_LONG_LABEL =
+  "Away with long narrow-width label text for phone layout";
 
 type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
 
@@ -232,7 +232,7 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: phone toggle keyboard activate`,
   );
 
-  const longSelectLabel = "Long Option Select · " + PHONE_LONG_OPTION;
+  const longSelectLabel = "Narrow Select · " + PHONE_LONG_LABEL;
   const selectTile = phoneTile(page, longSelectLabel);
   await assertPhoneTileVisible(selectTile, mode, longSelectLabel);
   const selectFeature = selectTile.locator("hui-select-options-card-feature");
@@ -1011,7 +1011,7 @@ try {
         },
         {
           type: "tile",
-          name: "Long Option Select · " + PHONE_LONG_OPTION,
+          name: "Narrow Select · " + PHONE_LONG_LABEL,
           entity: "input_select.gallery_phone_select",
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
