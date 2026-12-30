@@ -313,10 +313,12 @@ test("native state fills balance white selected control glyphs and card contrast
       "info",
       "warning",
       "heat",
+      "fan",
     ]) {
       const fill = tokens["harborline-native-" + role];
       // Actual native controls hardcode white selected content; selection text
-      // needs 4.5, and domain-specific temperature glyphs need at least 3.
+      // (including numbered fan speed options) needs 4.5, and domain-specific
+      // temperature glyphs need at least 3.
       const min = ["info", "heat"].includes(role) ? 3 : 4.5;
       assert(
         contrast(fill, "#FFFFFF") >= min,
