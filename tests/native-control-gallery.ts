@@ -643,7 +643,7 @@ async function exercisePhoneInteractionMatrix(
     { timeout: 15_000 },
   );
   await buttonHost.scrollIntoViewIfNeeded();
-  await waitForPhoneButtonRelativeTimeUi(buttonTile, pressLabel);
+  await waitForPhoneButtonRelativeTimeUi(buttonHost, pressLabel);
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
