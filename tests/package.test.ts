@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseDocument } from "yaml";
+import { luminance } from "./contrast.ts";
 
 const repo = new URL("../", import.meta.url);
 const textFile = (path: string) => readFileSync(new URL(path, repo), "utf8");
@@ -131,17 +132,6 @@ test("the optional font stylesheet points exclusively to the four bundled fonts"
     assert.match(textFile(`assets/fonts/${license}`), /SIL OPEN FONT LICENSE/i);
   }
 });
-
-function luminance(color: string): number {
-  assert.match(color, /^#[0-9a-f]{6}$/i);
-  const rgb = [1, 3, 5].map((offset) => {
-    const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
-    return channel <= 0.04045
-      ? channel / 12.92
-      : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-}
 
 test("published foreground roles remain readable on their paired surfaces", () => {
   const tree = mapping(
