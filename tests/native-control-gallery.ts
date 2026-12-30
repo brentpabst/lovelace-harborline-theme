@@ -1348,6 +1348,7 @@ try {
           type: "tile",
           name: "Phone Button",
           entity: "input_button.gallery_phone_press",
+          secondary: "state",
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
           grid_options: { columns: 12, rows: "auto" },
