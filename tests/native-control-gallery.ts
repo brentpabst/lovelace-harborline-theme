@@ -238,12 +238,12 @@ async function exercisePhoneInteractionMatrix(
   );
   await selectControl.waitFor({ state: "visible" });
   await selectControl.tap();
-  const menuOption = page.getByRole("option", {
-    name: PHONE_LONG_OPTION,
-    exact: true,
-  });
-  await menuOption.waitFor({ state: "visible" });
-  await menuOption.tap();
+  const menuOption = page
+    .getByRole("option", { name: PHONE_LONG_OPTION, exact: true })
+    .or(page.getByText(PHONE_LONG_OPTION, { exact: true }))
+    .or(page.locator("mwc-list-item").filter({ hasText: "Away with" }));
+  await menuOption.first().waitFor({ state: "visible" });
+  await menuOption.first().tap();
   await waitForEntityState(
     req,
     headers,
@@ -1384,7 +1384,6 @@ try {
       phonePage.on("pageerror", (error) => phoneErrors.push(error.message));
       phonePage.setDefaultTimeout(30_000);
       try {
-        await phonePage.goto(origin + "/lovelace-gallery/lighting");
         await exercisePhoneInteractionMatrix(
           phonePage,
           origin,
