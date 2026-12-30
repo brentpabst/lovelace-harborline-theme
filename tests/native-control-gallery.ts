@@ -156,12 +156,13 @@ async function exercisePhoneInteractionMatrix(
 
   assert(
     (
-      await req(
-        "/api/services/input_boolean/turn_off",
-        json({ entity_id: entities.toggle }, headers),
-      )
+      await req("/api/states/" + encodeURIComponent(entities.toggle), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "off" }),
+      })
     ).ok,
-    "Reset phone toggle",
+    "Reset phone toggle entity",
   );
   assert(
     (
@@ -239,6 +240,42 @@ async function exercisePhoneInteractionMatrix(
     "off",
     `${mode}: phone toggle keyboard`,
   );
+  assert(
+    (
+      await req("/api/states/" + encodeURIComponent(entities.toggle), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "unavailable" }),
+      })
+    ).ok,
+    "Mark phone toggle unavailable for disabled proof",
+  );
+  await waitForEntityState(
+    req,
+    headers,
+    entities.toggle,
+    "unavailable",
+    `${mode}: phone toggle unavailable`,
+  );
+  await page.waitForFunction((entityId) => {
+    const app = document.querySelector("home-assistant") as unknown as {
+      hass?: { states?: Record<string, { state?: string }> };
+    };
+    return app.hass?.states?.[entityId]?.state === "unavailable";
+  }, entities.toggle);
+  await delay(500);
+  const toggleDisabled = await toggleSwitch.evaluate((control) => {
+    if (control.hasAttribute("disabled")) return true;
+    const root = control.shadowRoot ?? control;
+    return (
+      root.querySelector("[disabled]") !== null || control.matches(":disabled")
+    );
+  });
+  assert(toggleDisabled, `${mode}: unavailable phone toggle is disabled`);
+  await toggleTile
+    .locator("state-display")
+    .getByText(/unavailable/i)
+    .waitFor({ state: "visible" });
 
   const selectTile = phoneTile(page, "Narrow Select");
   await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
@@ -334,45 +371,8 @@ async function exercisePhoneInteractionMatrix(
     .locator("state-display")
     .getByText("60", { exact: false })
     .waitFor({ state: "visible" });
-  const fixedControl = fixedTile.locator(
-    "hui-numeric-input-card-feature ha-control-slider",
-  );
-  await fixedControl.waitFor({ state: "visible" });
-  assert(
-    (
-      await req("/api/states/" + encodeURIComponent(entities.disabled), {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ state: "unavailable" }),
-      })
-    ).ok,
-    "Mark fixed level unavailable",
-  );
-  await waitForEntityState(
-    req,
-    headers,
-    entities.disabled,
-    "unavailable",
-    `${mode}: fixed level unavailable`,
-  );
-  await page.waitForFunction((entityId) => {
-    const app = document.querySelector("home-assistant") as unknown as {
-      hass?: { states?: Record<string, { state?: string }> };
-    };
-    return app.hass?.states?.[entityId]?.state === "unavailable";
-  }, entities.disabled);
-  await delay(500);
-  const isDisabled = await fixedControl.evaluate((control) => {
-    if (control.hasAttribute("disabled")) return true;
-    const root = control.shadowRoot ?? control;
-    return (
-      root.querySelector("[disabled]") !== null || control.matches(":disabled")
-    );
-  });
-  assert(isDisabled, `${mode}: unavailable fixed level control is disabled`);
   await fixedTile
-    .locator("state-display")
-    .getByText(/unavailable/i)
+    .locator("hui-numeric-input-card-feature ha-control-slider")
     .waitFor({ state: "visible" });
 
   const leakTile = phoneTile(page, "Leak Status");
