@@ -238,9 +238,11 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: phone toggle keyboard activate`,
   );
 
-  const longSelectLabel = "Narrow Select · " + PHONE_LONG_LABEL;
-  const selectTile = phoneTile(page, longSelectLabel);
-  await assertPhoneTileVisible(selectTile, mode, longSelectLabel);
+  const selectTile = phoneTile(page, "Narrow Select");
+  await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
+  await selectTile.getByText(PHONE_LONG_LABEL, { exact: false }).waitFor({
+    state: "visible",
+  });
   const selectFeature = selectTile.locator("hui-select-options-card-feature");
   const selectReadyDeadline = Date.now() + 30_000;
   let selectHostReady = false;
@@ -258,13 +260,12 @@ async function exercisePhoneInteractionMatrix(
   assert(selectHostReady, `${mode}: phone select feature host`);
   const selectControl = selectFeature.locator("ha-control-select, ha-select");
   await selectControl.waitFor({ state: "visible" });
-  await selectControl.tap();
-  const menuOption = page
-    .getByRole("option", { name: "Away", exact: true })
-    .or(page.getByText("Away", { exact: true }))
-    .or(page.locator("mwc-list-item").filter({ hasText: /^Away$/ }));
-  await menuOption.first().waitFor({ state: "visible" });
-  await menuOption.first().tap();
+  const awayButton = selectControl.getByRole("button", {
+    name: "Away",
+    exact: true,
+  });
+  await awayButton.waitFor({ state: "visible" });
+  await awayButton.tap();
   await waitForEntityState(
     req,
     headers,
@@ -450,7 +451,7 @@ try {
           initial: "Home",
         },
         gallery_phone_select: {
-          name: "Phone Select",
+          name: PHONE_LONG_LABEL,
           options: ["Home", "Away", "Sleep"],
           initial: "Home",
         },
@@ -1017,12 +1018,12 @@ try {
         },
         {
           type: "tile",
-          name: "Narrow Select · " + PHONE_LONG_LABEL,
+          name: "Narrow Select",
           entity: "input_select.gallery_phone_select",
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
           grid_options: { columns: 12, rows: "auto" },
-          features: [feature("select-options", { style: "dropdown" })],
+          features: [feature("select-options", { style: "buttons" })],
         },
         {
           type: "tile",
