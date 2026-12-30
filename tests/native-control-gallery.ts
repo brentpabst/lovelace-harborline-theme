@@ -53,31 +53,12 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
-  const tileText = await tileHost.evaluate((tile) => {
-    const visit = (root: Element | ShadowRoot): string => {
-      for (const el of root.querySelectorAll(
-        "ha-relative-time, state-display",
-      )) {
-        const text = el.textContent?.replace(/\s+/g, " ").trim() ?? "";
-        if (text.length > 0) return text;
-      }
-      for (const el of root.querySelectorAll("*")) {
-        if (el instanceof HTMLElement && el.shadowRoot) {
-          const nested = visit(el.shadowRoot);
-          if (nested) return nested;
-        }
-      }
-      return "";
-    };
-    const roots: (Element | ShadowRoot)[] = [];
-    if (tile.shadowRoot) roots.push(tile.shadowRoot);
-    roots.push(tile);
-    for (const root of roots) {
-      const text = visit(root);
-      if (text) return text;
-    }
-    return tile.textContent?.replace(/\s+/g, " ").trim() ?? "";
-  });
+  const display = tileHost.locator("state-display").first();
+  const displayText = (await display.innerText()).trim();
+  if (displayText.length > 0) {
+    return phoneButtonRelativeLabelFromText(displayText);
+  }
+  const tileText = (await tileHost.innerText()).trim();
   return phoneButtonRelativeLabelFromText(tileText) || tileText;
 }
 
