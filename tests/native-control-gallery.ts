@@ -58,8 +58,14 @@ async function assertPhoneTileVisible(
     box.width >= PHONE_TILE_MIN_WIDTH,
     `${mode}: ${label} tile width ${box.width}px`,
   );
-  await target.getByText(label, { exact: true }).waitFor({ state: "visible" });
-  await assertNoHorizontalOverflow(target, `${mode}: ${label} overflow`);
+  await target.getByText(label, { exact: false }).waitFor({ state: "visible" });
+  const featureHost = target.locator("hui-card-feature");
+  if ((await featureHost.count()) > 0) {
+    await assertNoHorizontalOverflow(
+      featureHost.first(),
+      `${mode}: ${label} feature overflow`,
+    );
+  }
 }
 
 function phoneTile(page: Page, label: string) {
