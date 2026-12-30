@@ -18,7 +18,7 @@ const PHONE_LONG_LABEL =
 const KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR =
   /^TypeError: Cannot read properties of undefined \(reading 'toString'\)$/;
 const PHONE_RELATIVE_TIME =
-  /(\d+\s+(second|minute|hour)s?\s+ago|^now$|just\s+now|a\s+(second|minute)\s+ago|\d+\s+sec\.?\s+ago)/i;
+  /(\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|^now$|just\s+now|a\s+(second|minute)\s+ago|\d+[\s\u00a0\u202f]*sec\.?[\s\u00a0\u202f]+ago)/i;
 
 type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
 type EntityStateBody = {
@@ -67,23 +67,20 @@ async function waitForPhoneButtonRelativeTimeUi(
   beforeUiLabel: string,
   label: string,
 ) {
-  const relativeLine = tileHost.getByText(PHONE_RELATIVE_TIME);
   const deadline = Date.now() + 20_000;
   let lastText = beforeUiLabel;
   while (Date.now() < deadline) {
-    if ((await relativeLine.count()) > 0) {
-      lastText = phoneButtonRelativeLabelFromText(
-        (await relativeLine.first().innerText()).trim(),
-      );
-      const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
-      const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
-      const beforeWasUnset =
-        beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-      const uiMoved =
-        showsRelative &&
-        (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
-      if (uiMoved) return lastText;
-    }
+    lastText = phoneButtonRelativeLabelFromText(
+      (await tileHost.innerText()).trim(),
+    );
+    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+    const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
+    const beforeWasUnset =
+      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
+    const uiMoved =
+      showsRelative &&
+      (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
+    if (uiMoved) return lastText;
     await delay(200);
   }
   assert.fail(
