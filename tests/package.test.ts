@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseDocument } from "yaml";
-import { luminance } from "./contrast.ts";
+import { contrastRatio, luminance, opaqueOnBackdrop } from "./contrast.ts";
 
 const repo = new URL("../", import.meta.url);
 const textFile = (path: string) => readFileSync(new URL(path, repo), "utf8");
@@ -358,6 +358,26 @@ test("native fan active fill meets text contrast for numbered speed buttons", ()
       `${mode} fan: active fill on card surface`,
     );
   }
+});
+
+test("contrast ratio composites transparent paints over measured backdrop", () => {
+  const white = "rgb(255, 255, 255)";
+  const solidFan = "rgb(82, 118, 164)";
+  const translucentFan = "rgba(82, 118, 164, 0.5)";
+  assert.equal(opaqueOnBackdrop(solidFan, white), solidFan);
+  assert(
+    contrastRatio(white, solidFan) >= 4.5,
+    "opaque fan fill vs white label",
+  );
+  assert(
+    contrastRatio(white, translucentFan, white) <
+      contrastRatio(white, solidFan),
+    "half-opacity fan fill must composite before ratio",
+  );
+  assert.throws(
+    () => contrastRatio(white, translucentFan),
+    /Backdrop required/,
+  );
 });
 
 test("numbered fan speeds at fifty percent use selected white foreground", () => {

@@ -15,6 +15,57 @@ const NUMBERED_FAN_SPEED_COUNT = 4;
 const NUMBERED_FAN_OBJECT_ID = "numbered_fan_speed";
 const NUMBERED_FAN_UNIQUE_ID = "harborline_gallery_numbered_fan";
 const NUMBERED_FAN_BUTTON_MIN_WIDTH = 24;
+const PHONE_VIEWPORT = { width: 390, height: 844 };
+const NARROW_STRESS_VIEWPORT = { width: 100, height: 844 };
+const PHONE_TILE_MIN_WIDTH = 300;
+
+function assertFanFillContrast(
+  mode: string,
+  label: string,
+  foreground: string,
+  fill: string,
+  cardSurface: string,
+) {
+  assert(
+    contrastRatio(foreground, fill) >= 4.5,
+    `${mode}: ${label} label ${contrastRatio(foreground, fill).toFixed(2)}:1`,
+  );
+  assert(
+    contrastRatio(fill, cardSurface, cardSurface) >= 3,
+    `${mode}: ${label} fill on card ${contrastRatio(fill, cardSurface, cardSurface).toFixed(2)}:1`,
+  );
+}
+
+async function assertReadableTileLabels(target: Locator, mode: string) {
+  const title = target.getByText("Numbered Fan Speed", { exact: true });
+  const stateLine = target.getByText("50%", { exact: true });
+  await title.waitFor({ state: "visible" });
+  await stateLine.waitFor({ state: "visible" });
+  const cardBox = await target.boundingBox();
+  assert(cardBox, `${mode}: numbered fan card bounding box`);
+  assert(
+    cardBox.width >= PHONE_TILE_MIN_WIDTH,
+    `${mode}: phone tile width ${cardBox.width}px`,
+  );
+  const titleBox = await title.boundingBox();
+  const stateBox = await stateLine.boundingBox();
+  assert(titleBox && stateBox, `${mode}: title/state bounding boxes`);
+  const within = (inner: { x: number; width: number }) =>
+    inner.x >= cardBox.x - 1 &&
+    inner.x + inner.width <= cardBox.x + cardBox.width + 1;
+  assert(within(titleBox), `${mode}: numbered fan title clips past tile`);
+  assert(within(stateBox), `${mode}: numbered fan state clips past tile`);
+  const noOverflow = await target.evaluate((element) => {
+    const nodes = element.querySelectorAll("*");
+    for (const node of nodes) {
+      const html = node as HTMLElement;
+      if (html.offsetParent === null && html !== element) continue;
+      if (html.scrollWidth > html.clientWidth + 1) return false;
+    }
+    return true;
+  });
+  assert(noOverflow, `${mode}: numbered fan tile has horizontal overflow`);
+}
 
 function isNumberedGalleryFan(entry: Entity): boolean {
   if (!entry.entity_id.startsWith("fan.") || entry.state === "unavailable") {
@@ -91,13 +142,12 @@ async function assertNumberedFanSpeedProof(
     "2",
     `${mode}: numbered fan at 50% should select speed 2`,
   );
-  assert(
-    contrastRatio(buttonMetrics.foreground, buttonMetrics.fill) >= 4.5,
-    `${mode}: numbered fan label ${contrastRatio(buttonMetrics.foreground, buttonMetrics.fill).toFixed(2)}:1`,
-  );
-  assert(
-    contrastRatio(buttonMetrics.fill, cardSurface) >= 3,
-    `${mode}: numbered fan fill on card ${contrastRatio(buttonMetrics.fill, cardSurface).toFixed(2)}:1`,
+  assertFanFillContrast(
+    mode,
+    "numbered fan",
+    buttonMetrics.foreground,
+    buttonMetrics.fill,
+    cardSurface,
   );
   const buttonsFile = `${mode}-lighting-numbered-fan-buttons.png`;
   await target.screenshot({
@@ -112,7 +162,60 @@ async function assertNumberedFanSpeedProof(
     kind: "control-numbered-buttons",
   });
 
-  await page.setViewportSize({ width: 100, height: 844 });
+  await page.setViewportSize(PHONE_VIEWPORT);
+  await target.scrollIntoViewIfNeeded();
+  await assertReadableTileLabels(target, mode);
+  const phoneSurface = await target.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  const phoneSelect = feature.locator("ha-control-select");
+  const phoneSelectVisible = await phoneSelect.isVisible();
+  const phoneSlider = feature.locator("ha-control-slider");
+  const phoneSliderVisible = await phoneSlider.isVisible();
+  assert(
+    phoneSelectVisible || phoneSliderVisible,
+    `${mode}: numbered fan phone viewport must show native control`,
+  );
+  if (phoneSelectVisible) {
+    const phoneButtonMetrics = await readSelectedFanButtonContrast(phoneSelect);
+    assert.equal(
+      phoneButtonMetrics.text,
+      "2",
+      `${mode}: phone numbered fan at 50% should select speed 2`,
+    );
+    assertFanFillContrast(
+      mode,
+      "phone numbered fan",
+      phoneButtonMetrics.foreground,
+      phoneButtonMetrics.fill,
+      phoneSurface,
+    );
+  } else {
+    const phoneSliderMetrics = await readFanSliderActiveContrast(phoneSlider);
+    assert(
+      contrastRatio(phoneSliderMetrics.foreground, phoneSliderMetrics.fill) >=
+        4.5,
+      `${mode}: phone fan slider handle ${contrastRatio(phoneSliderMetrics.foreground, phoneSliderMetrics.fill).toFixed(2)}:1`,
+    );
+    assert(
+      contrastRatio(phoneSliderMetrics.fill, phoneSurface, phoneSurface) >= 3,
+      `${mode}: phone fan slider fill on card ${contrastRatio(phoneSliderMetrics.fill, phoneSurface, phoneSurface).toFixed(2)}:1`,
+    );
+  }
+  const mobileFile = `${mode}-lighting-numbered-fan-mobile.png`;
+  await target.screenshot({
+    path: resolve(outputDir, mobileFile),
+    animations: "disabled",
+  });
+  manifestCaptures.push({
+    file: mobileFile,
+    mode,
+    view: "lighting",
+    label: "Numbered Fan Speed (390×844)",
+    kind: "control-phone-numbered-fan",
+  });
+
+  await page.setViewportSize(NARROW_STRESS_VIEWPORT);
   await target.scrollIntoViewIfNeeded();
   const slider = feature.locator("ha-control-slider");
   const sliderDeadline = Date.now() + 30_000;
@@ -124,7 +227,7 @@ async function assertNumberedFanSpeedProof(
     });
     if (!sliderReady) await delay(250);
   }
-  assert(sliderReady, `${mode}: fan speed slider fallback`);
+  assert(sliderReady, `${mode}: fan speed narrow stress slider fallback`);
   await slider.waitFor({ state: "visible" });
   const sliderMetrics = await readFanSliderActiveContrast(slider);
   const narrowSurface = await target.evaluate(
@@ -132,23 +235,23 @@ async function assertNumberedFanSpeedProof(
   );
   assert(
     contrastRatio(sliderMetrics.foreground, sliderMetrics.fill) >= 4.5,
-    `${mode}: fan slider handle ${contrastRatio(sliderMetrics.foreground, sliderMetrics.fill).toFixed(2)}:1`,
+    `${mode}: narrow stress slider handle ${contrastRatio(sliderMetrics.foreground, sliderMetrics.fill).toFixed(2)}:1`,
   );
   assert(
-    contrastRatio(sliderMetrics.fill, narrowSurface) >= 3,
-    `${mode}: fan slider fill on card ${contrastRatio(sliderMetrics.fill, narrowSurface).toFixed(2)}:1`,
+    contrastRatio(sliderMetrics.fill, narrowSurface, narrowSurface) >= 3,
+    `${mode}: narrow stress slider fill on card ${contrastRatio(sliderMetrics.fill, narrowSurface, narrowSurface).toFixed(2)}:1`,
   );
-  const sliderFile = `${mode}-lighting-numbered-fan-slider.png`;
+  const stressFile = `${mode}-lighting-numbered-fan-narrow-stress.png`;
   await target.screenshot({
-    path: resolve(outputDir, sliderFile),
+    path: resolve(outputDir, stressFile),
     animations: "disabled",
   });
   manifestCaptures.push({
-    file: sliderFile,
+    file: stressFile,
     mode,
     view: "lighting",
-    label: "Numbered Fan Speed",
-    kind: "control-mobile-slider",
+    label: "Numbered Fan Speed (100px narrow stress)",
+    kind: "control-narrow-stress-slider",
   });
   await page.setViewportSize({ width: 1440, height: 1240 });
 }
