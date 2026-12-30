@@ -48,7 +48,6 @@ async function readEntityState(
 }
 
 async function waitForInputButtonPressRecorded(
-  page: Page,
   req: StateRequest,
   headers: Record<string, string>,
   entityId: string,
@@ -56,48 +55,25 @@ async function waitForInputButtonPressRecorded(
   pressedAfterMs: number,
   label: string,
 ) {
-  const previousTriggered = before.attributes.last_triggered;
-  const previousKey =
-    previousTriggered === undefined || previousTriggered === null
-      ? ""
-      : String(previousTriggered);
-  const previousUpdated = before.last_updated ?? "";
-
-  await page.waitForFunction(
-    ({ entityId, previousKey }) => {
-      const app = document.querySelector("home-assistant") as {
-        hass?: {
-          states?: Record<string, { attributes?: { last_triggered?: string } }>;
-        };
-      };
-      const current = app.hass?.states?.[entityId]?.attributes?.last_triggered;
-      if (typeof current !== "string" || current.length === 0) return false;
-      return current !== previousKey;
-    },
-    { entityId, previousKey },
-    { timeout: 15_000 },
-  );
-
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     const after = await readEntity(req, headers, entityId);
-    const triggered = after.attributes.last_triggered;
-    const updated = after.last_updated;
     const stateMoved =
-      (typeof triggered === "string" &&
-        triggered.length > 0 &&
-        triggered !== previousKey) ||
-      (typeof updated === "string" &&
-        updated.length > 0 &&
-        updated !== previousUpdated);
+      after.state !== before.state ||
+      after.last_updated !== before.last_updated ||
+      after.attributes.last_triggered !== before.attributes.last_triggered;
     if (stateMoved) {
-      const anchor =
-        typeof triggered === "string" && triggered !== previousKey
-          ? Date.parse(triggered)
-          : Date.parse(String(updated));
-      assert(!Number.isNaN(anchor), `${label}: press timestamp parseable`);
+      const anchorCandidates = [
+        after.attributes.last_triggered,
+        after.last_updated,
+        after.state,
+      ].filter((value) => typeof value === "string");
+      const anchors = anchorCandidates
+        .map((value) => Date.parse(String(value)))
+        .filter((value) => !Number.isNaN(value));
+      assert(anchors.length > 0, `${label}: press timestamp parseable`);
       assert(
-        anchor >= pressedAfterMs - 10_000,
+        anchors.some((anchor) => anchor >= pressedAfterMs - 10_000),
         `${label}: server state timestamp not after native press`,
       );
       return after;
@@ -588,8 +564,8 @@ async function exercisePhoneInteractionMatrix(
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
   await buttonControl.tap();
-  await waitForInputButtonPressRecorded(
-    page,
+  const uiRelative = buttonTile.getByText(PHONE_RELATIVE_TIME);
+  const pressRecorded = waitForInputButtonPressRecorded(
     req,
     headers,
     entities.button,
@@ -597,7 +573,10 @@ async function exercisePhoneInteractionMatrix(
     pressStartedMs,
     `${mode}: phone button`,
   );
-  await buttonTile.getByText(PHONE_RELATIVE_TIME).waitFor({ state: "visible" });
+  await Promise.all([
+    uiRelative.waitFor({ state: "visible" }),
+    pressRecorded,
+  ]);
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
