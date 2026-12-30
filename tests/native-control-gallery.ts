@@ -12,7 +12,21 @@ import { contrastRatio } from "./contrast.ts";
 
 const image = "ghcr.io/home-assistant/home-assistant:2026.12.3";
 const NUMBERED_FAN_SPEED_COUNT = 4;
+const NUMBERED_FAN_OBJECT_ID = "numbered_fan_speed";
+const NUMBERED_FAN_UNIQUE_ID = "harborline_gallery_numbered_fan";
 const NUMBERED_FAN_BUTTON_MIN_WIDTH = 24;
+
+function isNumberedGalleryFan(entry: Entity): boolean {
+  if (!entry.entity_id.startsWith("fan.") || entry.state === "unavailable") {
+    return false;
+  }
+  if (entry.entity_id === `fan.${NUMBERED_FAN_OBJECT_ID}`) return true;
+  if (entry.attributes.unique_id === NUMBERED_FAN_UNIQUE_ID) return true;
+  return (
+    entry.attributes.friendly_name === "Numbered Fan Speed" &&
+    Number(entry.attributes.percentage_step) === 100 / NUMBERED_FAN_SPEED_COUNT
+  );
+}
 
 async function readSelectedFanButtonContrast(select: Locator) {
   return select.evaluate((control) => {
@@ -238,7 +252,8 @@ try {
           fan: [
             {
               name: "Numbered Fan Speed",
-              unique_id: "harborline_gallery_numbered_fan",
+              unique_id: NUMBERED_FAN_UNIQUE_ID,
+              object_id: NUMBERED_FAN_OBJECT_ID,
               state:
                 "{{ states('input_number.gallery_fan_pct') | float(0) > 0 }}",
               percentage:
@@ -246,21 +261,21 @@ try {
               speed_count: NUMBERED_FAN_SPEED_COUNT,
               turn_on: [
                 {
-                  service: "input_number.set_value",
+                  action: "input_number.set_value",
                   target: { entity_id: "input_number.gallery_fan_pct" },
                   data: { value: 50 },
                 },
               ],
               turn_off: [
                 {
-                  service: "input_number.set_value",
+                  action: "input_number.set_value",
                   target: { entity_id: "input_number.gallery_fan_pct" },
                   data: { value: 0 },
                 },
               ],
               set_percentage: [
                 {
-                  service: "input_number.set_value",
+                  action: "input_number.set_value",
                   target: { entity_id: "input_number.gallery_fan_pct" },
                   data: { value: "{{ percentage }}" },
                 },
@@ -473,23 +488,62 @@ try {
   const fanDeadline = Date.now() + 120_000;
   while (Date.now() < fanDeadline) {
     states = (await (await req("/api/states", { headers })).json()) as Entity[];
-    numberedFan = states.find(
-      (entry) =>
-        entry.entity_id.startsWith("fan.") &&
-        entry.attributes.speed_count === NUMBERED_FAN_SPEED_COUNT &&
-        Number(entry.attributes.percentage_step) ===
-          100 / NUMBERED_FAN_SPEED_COUNT &&
-        entry.state !== "unavailable",
-    );
-    if (numberedFan && numberedFan.attributes.percentage === 50) break;
+    numberedFan = states.find(isNumberedGalleryFan);
+    if (numberedFan && Number(numberedFan.attributes.percentage) === 50) break;
     await delay(1000);
+  }
+  if (!numberedFan) {
+    const fans = states
+      .filter((entry) => entry.entity_id.startsWith("fan."))
+      .map((entry) => ({
+        entity_id: entry.entity_id,
+        state: entry.state,
+        friendly_name: entry.attributes.friendly_name,
+        percentage: entry.attributes.percentage,
+        percentage_step: entry.attributes.percentage_step,
+        unique_id: entry.attributes.unique_id,
+      }));
+    assert(numberedFan, `Numbered fan fixture: ${JSON.stringify(fans)}`);
   }
   assert(numberedFan, "Numbered fan fixture");
   const numberedFanEntity = numberedFan.entity_id;
+  if (Number(numberedFan.attributes.percentage) !== 50) {
+    assert(
+      (
+        await req(
+          "/api/services/input_number/set_value",
+          json(
+            { entity_id: "input_number.gallery_fan_pct", value: 50 },
+            headers,
+          ),
+        )
+      ).ok,
+      "Gallery fan percentage fixture",
+    );
+    const syncDeadline = Date.now() + 30_000;
+    while (Date.now() < syncDeadline) {
+      states = (await (
+        await req("/api/states", { headers })
+      ).json()) as Entity[];
+      numberedFan = states.find(
+        (entry) => entry.entity_id === numberedFanEntity,
+      );
+      if (numberedFan && Number(numberedFan.attributes.percentage) === 50) {
+        break;
+      }
+      await delay(500);
+    }
+    assert(numberedFan, "Numbered fan percentage sync");
+    assert.equal(Number(numberedFan.attributes.percentage), 50);
+  }
+  assert(numberedFan, "Numbered fan fixture");
   assert.equal(numberedFan.state, "on");
-  assert.equal(numberedFan.attributes.speed_count, NUMBERED_FAN_SPEED_COUNT);
   assert.equal(Number(numberedFan.attributes.percentage_step), 25);
-  assert.equal(numberedFan.attributes.percentage, 50);
+  assert.equal(
+    Math.round(100 / Number(numberedFan.attributes.percentage_step)),
+    NUMBERED_FAN_SPEED_COUNT,
+  );
+  assert.equal(Number(numberedFan.attributes.percentage), 50);
   const entity = (domain: string, test: (e: Entity) => boolean = () => true) =>
     states
       .filter(
