@@ -193,7 +193,8 @@ async function assertPhoneButtonRelativeTimeAlignsWithState(
 async function assertPhoneMatrixGeometry(page: Page, mode: string) {
   const minControls = MIN_PHONE_EXERCISED_NATIVE_CONTROLS;
   const featureControlTags: string[] = [...PHONE_FEATURE_NATIVE_CONTROL_TAGS];
-  const result = await page.evaluate(({ featureControlTags: controlTags }) => {
+  const result = await page.evaluate(
+    ({ featureControlTags: controlTags }) => {
       const tolerancePx = 1;
       const minTouchPx = 4;
       const overflowPaths: string[] = [];
@@ -222,7 +223,9 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
       const isHaControlHost = (html: HTMLElement) =>
         html.tagName.toLowerCase().startsWith("ha-control-");
       const nestedInHaControlShadow = (html: HTMLElement) =>
-        shadowHostTags(html).some((hostTag) => hostTag.startsWith("ha-control-"));
+        shadowHostTags(html).some((hostTag) =>
+          hostTag.startsWith("ha-control-"),
+        );
       const findPhoneTileHost = (control: HTMLElement) => {
         let node: Node | null = control;
         while (node) {
@@ -300,10 +303,7 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         );
       };
       const exercisedControls: string[] = [];
-      const recordControlBounds = (
-        control: HTMLElement,
-        path: string,
-      ) => {
+      const recordControlBounds = (control: HTMLElement, path: string) => {
         const tile = findPhoneTileHost(control);
         if (!tile || !insideTileCardFeature(control)) return;
         const tag = control.tagName.toLowerCase();
@@ -313,7 +313,9 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         exercisedControls.push(tag);
         const problems: string[] = [];
         if (rect.width < minTouchPx || rect.height < minTouchPx) {
-          problems.push(`size ${rect.width.toFixed(1)}x${rect.height.toFixed(1)}`);
+          problems.push(
+            `size ${rect.width.toFixed(1)}x${rect.height.toFixed(1)}`,
+          );
         }
         if (rect.right > window.innerWidth + tolerancePx) {
           problems.push("past viewport right");
@@ -368,7 +370,9 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
         exercisedControlCount: exercisedControls.length,
         exercisedControlTags: exercisedControls,
       };
-    }, { featureControlTags });
+    },
+    { featureControlTags },
+  );
   assert.deepEqual(
     result.overflowPaths,
     [],
