@@ -72,13 +72,19 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
-  const flattened = (await tile.innerText()).replace(/\s+/g, " ").trim();
+  const display = tile.locator("state-display").first();
+  const flattened =
+    (await display.count()) > 0
+      ? (await display.innerText()).replace(/\s+/g, " ").trim()
+      : (await tile.innerText()).replace(/\s+/g, " ").trim();
   return phoneButtonRelativeLabelFromText(flattened);
 }
 
 /** Caller must already confirm the press via REST and hass state. */
 async function waitForPhoneButtonRelativeTimeUi(tile: Locator, label: string) {
-  const relativeLine = tile.getByText(PHONE_RELATIVE_TIME).first();
+  const display = tile.locator("state-display").first();
+  await display.waitFor({ state: "visible", timeout: 15_000 });
+  const relativeLine = display.getByText(PHONE_RELATIVE_TIME).first();
   try {
     await relativeLine.waitFor({ state: "visible", timeout: 15_000 });
   } catch {
