@@ -18,7 +18,7 @@ const PHONE_LONG_LABEL =
 const KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR =
   /^TypeError: Cannot read properties of undefined \(reading 'toString'\)$/;
 const PHONE_RELATIVE_TIME =
-  /\d+\s+seconds?\s+ago|just\s+now|a\s+second\s+ago|\d+\s+sec\.?\s+ago/i;
+  /(\d+\s+(second|minute|hour)s?\s+ago|^now$|just\s+now|a\s+(second|minute)\s+ago|\d+\s+sec\.?\s+ago)/i;
 
 type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
 type EntityStateBody = {
@@ -45,6 +45,53 @@ async function readEntityState(
   entityId: string,
 ): Promise<string> {
   return (await readEntity(req, headers, entityId)).state;
+}
+
+async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
+  const display = buttonTile.locator("state-display").first();
+  if ((await display.count()) === 0) {
+    return (await buttonTile.innerText()).trim();
+  }
+  return display.evaluate((el) => {
+    const fromSubtree = (root: Element | ShadowRoot): string => {
+      if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
+        return root.textContent?.trim() ?? "";
+      }
+      if (root instanceof Element && root.shadowRoot) {
+        const nested = fromSubtree(root.shadowRoot);
+        if (nested) return nested;
+      }
+      for (const child of root.children) {
+        if (child instanceof HTMLElement) {
+          const nested = fromSubtree(child);
+          if (nested) return nested;
+        }
+      }
+      return "";
+    };
+    return fromSubtree(el) || el.textContent?.trim() || "";
+  });
+}
+
+async function waitForPhoneButtonRelativeTimeUi(
+  buttonTile: Locator,
+  beforeUiLabel: string,
+  label: string,
+) {
+  const deadline = Date.now() + 20_000;
+  let lastText = beforeUiLabel;
+  while (Date.now() < deadline) {
+    lastText = await readPhoneButtonStateLabel(buttonTile);
+    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+    const uiMoved =
+      showsRelative &&
+      (lastText !== beforeUiLabel || !PHONE_RELATIVE_TIME.test(beforeUiLabel));
+    if (uiMoved) return lastText;
+    await delay(200);
+  }
+  assert.fail(
+    `${label}: button state UI did not show fresh relative time (last "${lastText}")`,
+  );
 }
 
 async function waitForInputButtonPressRecorded(
@@ -561,22 +608,33 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
+  await buttonTile
+    .locator("state-display")
+    .first()
+    .waitFor({ state: "visible" });
+  const beforeUiLabel = await readPhoneButtonStateLabel(buttonTile);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
   await buttonControl.tap();
-  const uiRelative = buttonTile.getByText(PHONE_RELATIVE_TIME);
-  const pressRecorded = waitForInputButtonPressRecorded(
+  const pressLabel = `${mode}: phone button`;
+  await waitForInputButtonPressRecorded(
     req,
     headers,
     entities.button,
     beforePress,
     pressStartedMs,
-    `${mode}: phone button`,
+    pressLabel,
   );
-  await Promise.all([
-    uiRelative.waitFor({ state: "visible" }),
-    pressRecorded,
-  ]);
+  const afterUiLabel = await waitForPhoneButtonRelativeTimeUi(
+    buttonTile,
+    beforeUiLabel,
+    pressLabel,
+  );
+  assert.match(
+    afterUiLabel,
+    PHONE_RELATIVE_TIME,
+    `${pressLabel}: visible state shows relative last-press time`,
+  );
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
