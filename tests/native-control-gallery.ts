@@ -60,12 +60,11 @@ async function assertNumberedFanSpeedProof(
   const buttonDeadline = Date.now() + 30_000;
   let buttonsReady = false;
   while (!buttonsReady && Date.now() < buttonDeadline) {
-    buttonsReady = await target.evaluate((card, minWidth) => {
-      const box = card.querySelector("hui-fan-speed-card-feature");
-      if (!(box instanceof HTMLElement)) return false;
+    buttonsReady = await feature.evaluate((host, minWidth) => {
+      const root = host.shadowRoot ?? host;
       return (
-        box.getBoundingClientRect().width >= minWidth &&
-        box.querySelector("ha-control-select") !== null
+        host.getBoundingClientRect().width >= minWidth &&
+        root.querySelector("ha-control-select") !== null
       );
     }, minFeatureWidth);
     if (!buttonsReady) await delay(250);
@@ -105,12 +104,9 @@ async function assertNumberedFanSpeedProof(
   const sliderDeadline = Date.now() + 30_000;
   let sliderReady = false;
   while (!sliderReady && Date.now() < sliderDeadline) {
-    sliderReady = await target.evaluate((card) => {
-      const box = card.querySelector("hui-fan-speed-card-feature");
-      return (
-        box instanceof HTMLElement &&
-        box.querySelector("ha-control-slider") !== null
-      );
+    sliderReady = await feature.evaluate((host) => {
+      const root = host.shadowRoot ?? host;
+      return root.querySelector("ha-control-slider") !== null;
     });
     if (!sliderReady) await delay(250);
   }
