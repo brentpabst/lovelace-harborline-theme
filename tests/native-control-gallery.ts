@@ -381,10 +381,10 @@ async function exercisePhoneInteractionMatrix(
   const buttonTile = phoneTile(page, "Phone Button");
   await assertPhoneTileVisible(buttonTile, mode, "Phone Button");
   const buttonControl = buttonTile.locator(
-    "hui-button-card-feature mwc-button, hui-button-card-feature ha-button",
+    "hui-button-card-feature ha-control-button",
   );
-  await buttonControl.first().waitFor({ state: "visible" });
-  await buttonControl.first().tap();
+  await buttonControl.waitFor({ state: "visible" });
+  await buttonControl.tap();
   await delay(300);
   assert.equal(
     await page.locator("hui-error-card").count(),
