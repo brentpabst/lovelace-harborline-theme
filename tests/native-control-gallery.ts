@@ -47,30 +47,30 @@ async function readEntityState(
   return (await readEntity(req, headers, entityId)).state;
 }
 
+function phoneButtonRelativeLabelFromText(text: string): string {
+  const match = text.match(PHONE_RELATIVE_TIME);
+  return match ? match[0] : text.trim();
+}
+
 async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
   const display = buttonTile.locator("state-display").first();
-  if ((await display.count()) === 0) {
-    return (await buttonTile.innerText()).trim();
+  const parts: string[] = [];
+  const relativeTime = buttonTile.locator("ha-relative-time").first();
+  if ((await relativeTime.count()) > 0) {
+    parts.push((await relativeTime.innerText()).trim());
   }
-  return display.evaluate((el) => {
-    const fromSubtree = (root: Element | ShadowRoot): string => {
-      if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
-        return root.textContent?.trim() ?? "";
-      }
-      if (root instanceof Element && root.shadowRoot) {
-        const nested = fromSubtree(root.shadowRoot);
-        if (nested) return nested;
-      }
-      for (const child of root.children) {
-        if (child instanceof HTMLElement) {
-          const nested = fromSubtree(child);
-          if (nested) return nested;
-        }
-      }
-      return "";
-    };
-    return fromSubtree(el) || el.textContent?.trim() || "";
-  });
+  if ((await display.count()) > 0) {
+    parts.push((await display.innerText()).trim());
+  }
+  parts.push((await buttonTile.innerText()).trim());
+  for (const text of parts) {
+    const relative = phoneButtonRelativeLabelFromText(text);
+    if (PHONE_RELATIVE_TIME.test(relative)) return relative;
+    if (relative.length > 0 && !relative.includes("Phone Button")) {
+      return relative;
+    }
+  }
+  return parts.at(-1) ?? "";
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
@@ -624,6 +624,19 @@ async function exercisePhoneInteractionMatrix(
     beforePress,
     pressStartedMs,
     pressLabel,
+  );
+  await page.waitForFunction(
+    ({ entityId, previousState }) => {
+      const app = document.querySelector("home-assistant") as {
+        hass?: { states?: Record<string, { state?: string }> };
+      };
+      const state = app.hass?.states?.[entityId]?.state;
+      return (
+        typeof state === "string" && state.length > 0 && state !== previousState
+      );
+    },
+    { entityId: entities.button, previousState: beforePress.state },
+    { timeout: 15_000 },
   );
   const afterUiLabel = await waitForPhoneButtonRelativeTimeUi(
     buttonTile,
