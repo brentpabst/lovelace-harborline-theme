@@ -52,13 +52,24 @@ function phoneButtonRelativeLabelFromText(text: string): string {
   return match ? match[0] : text.trim();
 }
 
+async function readPhoneButtonTileText(tileHost: Locator): Promise<string> {
+  return tileHost.evaluate((el) => {
+    const parts = [el.shadowRoot?.textContent, el.textContent];
+    for (const part of parts) {
+      const text = part?.replace(/\s+/g, " ").trim() ?? "";
+      if (text.length > 0) return text;
+    }
+    return "";
+  });
+}
+
 async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
   const display = tileHost.locator("state-display").first();
   const displayText = (await display.innerText()).trim();
   if (displayText.length > 0) {
     return phoneButtonRelativeLabelFromText(displayText);
   }
-  const tileText = (await tileHost.innerText()).trim();
+  const tileText = await readPhoneButtonTileText(tileHost);
   return phoneButtonRelativeLabelFromText(tileText) || tileText;
 }
 
@@ -71,7 +82,7 @@ async function waitForPhoneButtonRelativeTimeUi(
   let lastText = beforeUiLabel;
   while (Date.now() < deadline) {
     lastText = phoneButtonRelativeLabelFromText(
-      (await tileHost.innerText()).trim(),
+      await readPhoneButtonTileText(tileHost),
     );
     const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
     const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
