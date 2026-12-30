@@ -78,15 +78,22 @@ function phoneButtonRelativePatternSource(): string {
 async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
   return tile.evaluate((el, patternSource: string) => {
     const relative = new RegExp(patternSource, "i");
+    const relativeIn = (node: Element): string => {
+      const text = node.textContent?.replace(/\s+/g, " ").trim() ?? "";
+      const match = text.match(relative);
+      return match?.[0] ?? "";
+    };
     const walk = (root: Element | ShadowRoot): string => {
-      if (root instanceof Element && root.shadowRoot) {
-        const fromShadow = walk(root.shadowRoot);
-        if (fromShadow.length > 0) return fromShadow;
-      }
       if (root instanceof Element) {
-        const text = root.textContent?.replace(/\s+/g, " ").trim() ?? "";
-        const match = text.match(relative);
-        if (match?.[0]) return match[0];
+        const tag = root.tagName;
+        if (tag === "STATE-DISPLAY" || tag === "HA-RELATIVE-TIME") {
+          const hit = relativeIn(root);
+          if (hit.length > 0) return hit;
+        }
+        if (root.shadowRoot) {
+          const fromShadow = walk(root.shadowRoot);
+          if (fromShadow.length > 0) return fromShadow;
+        }
       }
       const parent = root instanceof ShadowRoot ? root : root;
       for (const child of parent.children) {
