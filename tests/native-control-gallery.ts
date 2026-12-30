@@ -53,9 +53,9 @@ function phoneButtonRelativeLabelFromText(text: string): string {
 }
 
 async function readPhoneButtonStateLabel(buttonTile: Locator): Promise<string> {
-  const secondary = buttonTile.locator(
-    "ha-tile-info .secondary, ha-tile-info [slot='secondary']",
-  );
+  const secondary = buttonTile
+    .locator("ha-tile-info .secondary, ha-tile-info [slot='secondary']")
+    .first();
   if ((await secondary.count()) > 0) {
     const secondaryText = (await secondary.innerText()).trim();
     if (secondaryText.length > 0) {
