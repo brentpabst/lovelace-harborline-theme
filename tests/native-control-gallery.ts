@@ -67,18 +67,23 @@ async function waitForPhoneButtonRelativeTimeUi(
   beforeUiLabel: string,
   label: string,
 ) {
+  const relativeLine = tileHost.getByText(PHONE_RELATIVE_TIME);
   const deadline = Date.now() + 20_000;
   let lastText = beforeUiLabel;
   while (Date.now() < deadline) {
-    lastText = await readPhoneButtonStateLabel(tileHost);
-    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
-    const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
-    const beforeWasUnset =
-      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-    const uiMoved =
-      showsRelative &&
-      (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
-    if (uiMoved) return lastText;
+    if ((await relativeLine.count()) > 0) {
+      lastText = phoneButtonRelativeLabelFromText(
+        (await relativeLine.first().innerText()).trim(),
+      );
+      const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+      const beforeHadRelative = PHONE_RELATIVE_TIME.test(beforeUiLabel);
+      const beforeWasUnset =
+        beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
+      const uiMoved =
+        showsRelative &&
+        (beforeWasUnset || !beforeHadRelative || lastText !== beforeUiLabel);
+      if (uiMoved) return lastText;
+    }
     await delay(200);
   }
   assert.fail(
