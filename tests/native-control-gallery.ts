@@ -237,11 +237,13 @@ async function exercisePhoneInteractionMatrix(
     "hui-select-options-card-feature ha-control-select",
   );
   await selectControl.waitFor({ state: "visible" });
-  const longOption = selectControl.getByRole("button", {
+  await selectControl.tap();
+  const menuOption = page.getByRole("option", {
     name: PHONE_LONG_OPTION,
+    exact: true,
   });
-  await longOption.waitFor({ state: "visible" });
-  await longOption.tap();
+  await menuOption.waitFor({ state: "visible" });
+  await menuOption.tap();
   await waitForEntityState(
     req,
     headers,
@@ -249,12 +251,9 @@ async function exercisePhoneInteractionMatrix(
     PHONE_LONG_OPTION,
     `${mode}: phone select tap`,
   );
-  const selectedLong = await selectControl.evaluate((control, option) => {
-    const root = control.shadowRoot ?? control;
-    const selected = root.querySelector(".option.selected");
-    return selected?.textContent?.trim() === option;
-  }, PHONE_LONG_OPTION);
-  assert(selectedLong, `${mode}: phone select shows selected long option`);
+  await selectTile
+    .getByText(PHONE_LONG_OPTION, { exact: false })
+    .waitFor({ state: "visible" });
 
   const sliderTile = phoneTile(page, "Phone Slider");
   await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
@@ -1002,7 +1001,7 @@ try {
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
           grid_options: { columns: 12, rows: "auto" },
-          features: [feature("select-options", { style: "buttons" })],
+          features: [feature("select-options", { style: "dropdown" })],
         },
         {
           type: "tile",
