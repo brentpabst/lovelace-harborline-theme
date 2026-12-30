@@ -232,8 +232,9 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: phone toggle keyboard activate`,
   );
 
-  const selectTile = phoneTile(page, "Long Option Select");
-  await assertPhoneTileVisible(selectTile, mode, "Long Option Select");
+  const longSelectLabel = "Long Option Select · " + PHONE_LONG_OPTION;
+  const selectTile = phoneTile(page, longSelectLabel);
+  await assertPhoneTileVisible(selectTile, mode, longSelectLabel);
   const selectFeature = selectTile.locator("hui-select-options-card-feature");
   const selectReadyDeadline = Date.now() + 30_000;
   let selectHostReady = false;
@@ -253,21 +254,21 @@ async function exercisePhoneInteractionMatrix(
   await selectControl.waitFor({ state: "visible" });
   await selectControl.tap();
   const menuOption = page
-    .getByRole("option", { name: PHONE_LONG_OPTION, exact: true })
-    .or(page.getByText(PHONE_LONG_OPTION, { exact: true }))
-    .or(page.locator("mwc-list-item").filter({ hasText: "Away with" }));
+    .getByRole("option", { name: "Away", exact: true })
+    .or(page.getByText("Away", { exact: true }))
+    .or(page.locator("mwc-list-item").filter({ hasText: /^Away$/ }));
   await menuOption.first().waitFor({ state: "visible" });
   await menuOption.first().tap();
   await waitForEntityState(
     req,
     headers,
     entities.select,
-    PHONE_LONG_OPTION,
+    "Away",
     `${mode}: phone select tap`,
   );
-  await selectTile
-    .getByText(PHONE_LONG_OPTION, { exact: false })
-    .waitFor({ state: "visible" });
+  await selectTile.getByText("Away", { exact: false }).waitFor({
+    state: "visible",
+  });
 
   const sliderTile = phoneTile(page, "Phone Slider");
   await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
@@ -444,7 +445,7 @@ try {
         },
         gallery_phone_select: {
           name: "Phone Select",
-          options: ["Home", PHONE_LONG_OPTION, "Sleep"],
+          options: ["Home", "Away", "Sleep"],
           initial: "Home",
         },
       },
@@ -1010,7 +1011,7 @@ try {
         },
         {
           type: "tile",
-          name: "Long Option Select",
+          name: "Long Option Select · " + PHONE_LONG_OPTION,
           entity: "input_select.gallery_phone_select",
           tap_action: { action: "more-info" },
           icon_tap_action: { action: "more-info" },
