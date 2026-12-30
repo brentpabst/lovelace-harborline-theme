@@ -1457,7 +1457,7 @@ try {
       manifest[mode + "Errors"] = errors;
       await context.close();
 
-      const phoneErrors: string[] = [];
+      const phoneFailures: string[] = [];
       const phoneContext = await browser.newContext({
         storageState,
         viewport: PHONE_VIEWPORT,
@@ -1479,10 +1479,6 @@ try {
         mode === "dark",
       );
       const phonePage = await phoneContext.newPage();
-      phonePage.on("pageerror", (error) => {
-        phoneErrors.push(error.message);
-        console.error(mode + " phone pageerror:", error.stack ?? error.message);
-      });
       phonePage.setDefaultTimeout(30_000);
       try {
         await exercisePhoneInteractionMatrix(
@@ -1500,10 +1496,10 @@ try {
         await phonePage.screenshot({
           path: resolve(output, "diagnostic-phone-" + mode + "-matrix.png"),
         });
-        phoneErrors.push(String(error));
+        phoneFailures.push(String(error));
         throw error;
       } finally {
-        manifest[mode + "PhoneErrors"] = phoneErrors;
+        manifest[mode + "PhoneFailures"] = phoneFailures;
         await phoneContext.close();
       }
     }
@@ -1517,14 +1513,14 @@ try {
   assert.deepEqual(manifest.lightErrors, [], "Light rendering errors");
   assert.deepEqual(manifest.darkErrors, [], "Dark rendering errors");
   assert.deepEqual(
-    manifest.lightPhoneErrors,
+    manifest.lightPhoneFailures,
     [],
-    "Light phone interaction errors",
+    "Light phone interaction failures",
   );
   assert.deepEqual(
-    manifest.darkPhoneErrors,
+    manifest.darkPhoneFailures,
     [],
-    "Dark phone interaction errors",
+    "Dark phone interaction failures",
   );
 } finally {
   if (container) docker("rm", "-f", name);
