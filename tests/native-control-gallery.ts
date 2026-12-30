@@ -38,6 +38,14 @@ function isKnownUpstreamUnavailablePageError(error: Error): boolean {
 }
 const PHONE_RELATIVE_TIME =
   /(\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|^now$|just\s+now|a\s+(second|minute)\s+ago|\d+[\s\u00a0\u202f]*sec\.?[\s\u00a0\u202f]+ago)/i;
+/** Phone-matrix tiles that expose a native ha-control-* feature the test exercises. */
+const PHONE_FEATURE_NATIVE_CONTROL_TAGS = [
+  "ha-control-switch",
+  "ha-control-slider",
+  "ha-control-button",
+  "ha-control-select",
+] as const;
+const MIN_PHONE_EXERCISED_NATIVE_CONTROLS = 5;
 
 type StateRequest = (path: string, init?: RequestInit) => Promise<Response>;
 type EntityStateBody = {
@@ -154,98 +162,232 @@ async function waitForInputButtonPressRecorded(
   assert.fail(`${label} — server state did not record press for ${entityId}`);
 }
 
+async function assertPhoneButtonRelativeTimeAlignsWithState(
+  tile: Locator,
+  after: EntityStateBody,
+  label: string,
+) {
+  const relative = tile.locator("ha-relative-time").first();
+  if ((await relative.count()) === 0) return;
+  const uiMs = await relative.evaluate((el) => {
+    const attr = el.getAttribute("datetime");
+    if (attr) return Date.parse(attr);
+    const host = el as HTMLElement & { datetime?: string };
+    if (typeof host.datetime === "string") return Date.parse(host.datetime);
+    return Number.NaN;
+  });
+  const serverRaw =
+    after.last_updated ??
+    (typeof after.attributes.last_triggered === "string"
+      ? after.attributes.last_triggered
+      : undefined);
+  if (typeof serverRaw !== "string") return;
+  const serverMs = Date.parse(serverRaw);
+  if (Number.isNaN(uiMs) || Number.isNaN(serverMs)) return;
+  assert(
+    Math.abs(uiMs - serverMs) < 120_000,
+    `${label}: relative-time datetime aligns with server press timestamp`,
+  );
+}
+
 async function assertPhoneMatrixGeometry(page: Page, mode: string) {
-  const failures = await page.evaluate(() => {
-    const tolerancePx = 1;
-    const paths: string[] = [];
-    const shadowHostTags = (html: HTMLElement) => {
-      const tags: string[] = [];
-      let node: Node | null = html;
-      while (node) {
-        if (node instanceof ShadowRoot && node.host instanceof HTMLElement) {
-          tags.push(node.host.tagName.toLowerCase());
-          node = node.host;
-        } else {
-          node = node.parentNode;
-        }
-      }
-      return tags;
-    };
-    const ignoreOverflowCandidate = (html: HTMLElement) => {
-      if (html.closest("ha-tile-info")) return true;
-      if (html.closest("ha-tab-group, hui-card-features")) return true;
-      const nativeChromeHosts = new Set([
-        "ha-tab-group",
-        "wa-button",
-        "hui-card-features",
-        "hui-button-card-feature",
-        "ha-control-button-group",
-        "ha-control-button",
-        "ha-ripple",
-      ]);
-      if (shadowHostTags(html).some((tag) => nativeChromeHosts.has(tag))) {
-        return true;
-      }
-      const tag = html.tagName.toLowerCase();
-      if (
-        tag === "wa-button" ||
-        tag === "ha-ripple" ||
-        tag === "ha-control-button"
-      ) {
-        return true;
-      }
-      return false;
-    };
-    const overflows = (html: HTMLElement) => {
-      if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
-      const style = getComputedStyle(html);
-      if (style.display === "none" || style.visibility === "hidden") {
-        return false;
-      }
-      if (html.clientWidth === 0 && html.clientHeight === 0) return false;
-      if (ignoreOverflowCandidate(html)) return false;
-      return true;
-    };
-    const walk = (root: Element | ShadowRoot, path: string) => {
-      if (root instanceof HTMLElement && overflows(root)) {
-        paths.push(path);
-      }
-      if (root instanceof Element && root.shadowRoot) {
-        walk(root.shadowRoot, `${path}/shadow-root`);
-      }
-      const parent = root instanceof ShadowRoot ? root : root;
-      if (parent instanceof Element || parent instanceof ShadowRoot) {
-        for (const child of parent.children) {
-          if (child instanceof HTMLElement) {
-            walk(child, `${path}>${child.tagName.toLowerCase()}`);
+  const minControls = MIN_PHONE_EXERCISED_NATIVE_CONTROLS;
+  const featureControlTags: string[] = [...PHONE_FEATURE_NATIVE_CONTROL_TAGS];
+  const result = await page.evaluate(({ featureControlTags: controlTags }) => {
+      const tolerancePx = 1;
+      const minTouchPx = 4;
+      const overflowPaths: string[] = [];
+      const boundIssues: string[] = [];
+      const shadowHostTags = (html: HTMLElement) => {
+        const tags: string[] = [];
+        let node: Node | null = html;
+        while (node) {
+          if (node instanceof ShadowRoot && node.host instanceof HTMLElement) {
+            tags.push(node.host.tagName.toLowerCase());
+            node = node.host;
+          } else {
+            node = node.parentNode;
           }
         }
+        return tags;
+      };
+      const decorativeOverflowIgnored = (html: HTMLElement) => {
+        if (html.closest("ha-tile-info")) return true;
+        if (html.closest("ha-tab-group")) return true;
+        const tag = html.tagName.toLowerCase();
+        if (tag === "ha-ripple") return true;
+        if (tag === "wa-button" && html.closest("ha-tab-group")) return true;
+        return false;
+      };
+      const isHaControlHost = (html: HTMLElement) =>
+        html.tagName.toLowerCase().startsWith("ha-control-");
+      const nestedInHaControlShadow = (html: HTMLElement) =>
+        shadowHostTags(html).some((hostTag) => hostTag.startsWith("ha-control-"));
+      const findPhoneTileHost = (control: HTMLElement) => {
+        let node: Node | null = control;
+        while (node) {
+          if (
+            node instanceof HTMLElement &&
+            node.tagName.toLowerCase() === "hui-tile-card"
+          ) {
+            return node;
+          }
+          if (node instanceof ShadowRoot && node.host instanceof HTMLElement) {
+            if (node.host.tagName.toLowerCase() === "hui-tile-card") {
+              return node.host;
+            }
+            node = node.host;
+          } else {
+            node = node.parentNode;
+          }
+        }
+        return null;
+      };
+      const tileRectFor = (html: HTMLElement) => {
+        const tile = findPhoneTileHost(html);
+        return tile ? tile.getBoundingClientRect() : null;
+      };
+      const spillsOutside = (html: HTMLElement) => {
+        const style = getComputedStyle(html);
+        if (style.display === "none" || style.visibility === "hidden") {
+          return false;
+        }
+        const rect = html.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return false;
+        if (rect.right > window.innerWidth + tolerancePx) return true;
+        if (rect.left < -tolerancePx) return true;
+        const tileRect = tileRectFor(html);
+        if (tileRect) {
+          if (rect.right > tileRect.right + tolerancePx) return true;
+          if (rect.left < tileRect.left - tolerancePx) return true;
+        }
+        return false;
+      };
+      const overflows = (html: HTMLElement) => {
+        if (decorativeOverflowIgnored(html)) return false;
+        if (isHaControlHost(html) || nestedInHaControlShadow(html)) {
+          return spillsOutside(html);
+        }
+        if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
+        const style = getComputedStyle(html);
+        if (style.display === "none" || style.visibility === "hidden") {
+          return false;
+        }
+        if (html.clientWidth === 0 && html.clientHeight === 0) return false;
+        return true;
+      };
+      const walkOverflow = (root: Element | ShadowRoot, path: string) => {
+        if (root instanceof HTMLElement && overflows(root)) {
+          overflowPaths.push(path);
+        }
+        if (root instanceof Element && root.shadowRoot) {
+          walkOverflow(root.shadowRoot, `${path}/shadow-root`);
+        }
+        const parent = root instanceof ShadowRoot ? root : root;
+        if (parent instanceof Element || parent instanceof ShadowRoot) {
+          for (const child of parent.children) {
+            if (child instanceof HTMLElement) {
+              walkOverflow(child, `${path}>${child.tagName.toLowerCase()}`);
+            }
+          }
+        }
+      };
+      const insideTileCardFeature = (control: HTMLElement) => {
+        if (control.closest("hui-card-features")) return true;
+        return shadowHostTags(control).some(
+          (hostTag) =>
+            hostTag === "hui-card-features" || hostTag.endsWith("card-feature"),
+        );
+      };
+      const exercisedControls: string[] = [];
+      const recordControlBounds = (
+        control: HTMLElement,
+        path: string,
+      ) => {
+        const tile = findPhoneTileHost(control);
+        if (!tile || !insideTileCardFeature(control)) return;
+        const tag = control.tagName.toLowerCase();
+        if (!controlTags.includes(tag)) return;
+        const tileRect = tile.getBoundingClientRect();
+        const rect = control.getBoundingClientRect();
+        exercisedControls.push(tag);
+        const problems: string[] = [];
+        if (rect.width < minTouchPx || rect.height < minTouchPx) {
+          problems.push(`size ${rect.width.toFixed(1)}x${rect.height.toFixed(1)}`);
+        }
+        if (rect.right > window.innerWidth + tolerancePx) {
+          problems.push("past viewport right");
+        }
+        if (rect.left < -tolerancePx) problems.push("past viewport left");
+        if (rect.right > tileRect.right + tolerancePx) {
+          problems.push("past tile right");
+        }
+        if (rect.left < tileRect.left - tolerancePx) {
+          problems.push("past tile left");
+        }
+        if (problems.length > 0) {
+          boundIssues.push(`${path} (${tag}): ${problems.join(", ")}`);
+        }
+      };
+      const walkControls = (root: Element | ShadowRoot, path: string) => {
+        if (root instanceof HTMLElement) {
+          const tag = root.tagName.toLowerCase();
+          if (controlTags.includes(tag)) recordControlBounds(root, path);
+        }
+        if (root instanceof Element && root.shadowRoot) {
+          walkControls(root.shadowRoot, `${path}/shadow-root`);
+        }
+        const parent = root instanceof ShadowRoot ? root : root;
+        if (parent instanceof Element || parent instanceof ShadowRoot) {
+          for (const child of parent.children) {
+            if (child instanceof HTMLElement) {
+              walkControls(child, `${path}>${child.tagName.toLowerCase()}`);
+            }
+          }
+        }
+      };
+      for (const root of [document.documentElement, document.body]) {
+        if (overflows(root)) {
+          overflowPaths.push(`page:${root.tagName.toLowerCase()}`);
+        }
       }
-    };
-    for (const root of [document.documentElement, document.body]) {
-      if (overflows(root)) paths.push(`page:${root.tagName.toLowerCase()}`);
-    }
-    if (
-      document.documentElement.scrollWidth >
-      window.innerWidth + tolerancePx
-    ) {
-      paths.push("page:viewport-horizontal-scroll");
-    }
-    const host =
-      document.querySelector("hui-view") ??
-      document.querySelector("home-assistant");
-    if (host) walk(host, "matrix-root");
-    return paths;
-  });
+      if (
+        document.documentElement.scrollWidth >
+        window.innerWidth + tolerancePx
+      ) {
+        overflowPaths.push("page:viewport-horizontal-scroll");
+      }
+      const host =
+        document.querySelector("hui-view") ??
+        document.querySelector("home-assistant");
+      if (host) walkOverflow(host, "matrix-root");
+      if (host) walkControls(host, "matrix-root");
+      return {
+        overflowPaths,
+        boundIssues,
+        exercisedControlCount: exercisedControls.length,
+        exercisedControlTags: exercisedControls,
+      };
+    }, { featureControlTags });
   assert.deepEqual(
-    failures,
+    result.overflowPaths,
     [],
-    `${mode}: phone-matrix horizontal overflow at ${failures.join(", ")}`,
+    `${mode}: phone-matrix horizontal overflow at ${result.overflowPaths.join(", ")}`,
+  );
+  assert(
+    result.exercisedControlCount >= minControls,
+    `${mode}: phone-matrix exercised ${result.exercisedControlCount} native feature controls (need >= ${minControls}); tags=${result.exercisedControlTags.join(", ")}`,
+  );
+  assert.deepEqual(
+    result.boundIssues,
+    [],
+    `${mode}: phone-matrix native control bounds — ${result.boundIssues.join("; ")}`,
   );
 }
 
 async function assertNoHorizontalOverflow(target: Locator, label: string) {
-  const failures = await target.evaluate((element) => {
+  const failures = await target.evaluate((tileRoot) => {
+    const tileRect = tileRoot.getBoundingClientRect();
     const tolerancePx = 1;
     const paths: string[] = [];
     const shadowHostTags = (html: HTMLElement) => {
@@ -261,39 +403,41 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
       }
       return tags;
     };
-    const ignoreOverflowCandidate = (html: HTMLElement) => {
+    const decorativeOverflowIgnored = (html: HTMLElement) => {
       if (html.closest("ha-tile-info")) return true;
-      if (html.closest("ha-tab-group, hui-card-features")) return true;
-      const nativeChromeHosts = new Set([
-        "ha-tab-group",
-        "wa-button",
-        "hui-card-features",
-        "hui-button-card-feature",
-        "ha-control-button-group",
-        "ha-control-button",
-        "ha-ripple",
-      ]);
-      if (shadowHostTags(html).some((tag) => nativeChromeHosts.has(tag))) {
-        return true;
-      }
+      if (html.closest("ha-tab-group")) return true;
       const tag = html.tagName.toLowerCase();
-      if (
-        tag === "wa-button" ||
-        tag === "ha-ripple" ||
-        tag === "ha-control-button"
-      ) {
-        return true;
+      if (tag === "ha-ripple") return true;
+      return false;
+    };
+    const isHaControlHost = (html: HTMLElement) =>
+      html.tagName.toLowerCase().startsWith("ha-control-");
+    const nestedInHaControlShadow = (html: HTMLElement) =>
+      shadowHostTags(html).some((hostTag) => hostTag.startsWith("ha-control-"));
+    const spillsOutside = (html: HTMLElement) => {
+      const style = getComputedStyle(html);
+      if (style.display === "none" || style.visibility === "hidden") {
+        return false;
       }
+      const rect = html.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return false;
+      if (rect.right > window.innerWidth + tolerancePx) return true;
+      if (rect.left < -tolerancePx) return true;
+      if (rect.right > tileRect.right + tolerancePx) return true;
+      if (rect.left < tileRect.left - tolerancePx) return true;
       return false;
     };
     const overflows = (html: HTMLElement) => {
+      if (decorativeOverflowIgnored(html)) return false;
+      if (isHaControlHost(html) || nestedInHaControlShadow(html)) {
+        return spillsOutside(html);
+      }
       if (html.scrollWidth <= html.clientWidth + tolerancePx) return false;
       const style = getComputedStyle(html);
       if (style.display === "none" || style.visibility === "hidden") {
         return false;
       }
       if (html.clientWidth === 0 && html.clientHeight === 0) return false;
-      if (ignoreOverflowCandidate(html)) return false;
       return true;
     };
     const walk = (root: Element | ShadowRoot, path: string) => {
@@ -310,7 +454,7 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
         }
       }
     };
-    walk(element, "tile");
+    walk(tileRoot, "tile");
     return paths;
   });
   assert.deepEqual(
@@ -717,7 +861,7 @@ async function exercisePhoneInteractionMatrix(
   const pressStartedMs = Date.now();
   await buttonControl.tap();
   const pressLabel = `${mode}: phone button`;
-  await waitForInputButtonPressRecorded(
+  const afterPress = await waitForInputButtonPressRecorded(
     req,
     headers,
     entities.button,
@@ -740,6 +884,11 @@ async function exercisePhoneInteractionMatrix(
   );
   await buttonHost.scrollIntoViewIfNeeded();
   await waitForPhoneButtonRelativeTimeUi(buttonHost, pressLabel);
+  await assertPhoneButtonRelativeTimeAlignsWithState(
+    buttonHost,
+    afterPress,
+    pressLabel,
+  );
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
