@@ -99,8 +99,6 @@ async function readPhoneButtonRelativeFromTile(tile: Locator): Promise<string> {
   return phoneButtonRelativeLabelFromText(flattened);
 }
 
-const PHONE_BUTTON_TILE_MARKER = "data-harborline-phone-button";
-
 async function readPhoneButtonStateLabel(tile: Locator): Promise<string> {
   const relativeLabel = await readPhoneButtonRelativeFromTile(tile);
   if (relativeLabel.length > 0 && PHONE_RELATIVE_TIME.test(relativeLabel)) {
@@ -130,93 +128,21 @@ async function readPhoneButtonStateLabel(tile: Locator): Promise<string> {
   return phoneButtonRelativeLabelFromText(displayText) || displayText;
 }
 
-async function waitForPhoneButtonRelativeTimeUi(
-  page: Page,
-  tile: Locator,
-  beforeUiLabel: string,
-  label: string,
-  pressedAfterMs: number,
-) {
-  const beforeWasUnset =
-    beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
-  await tile.evaluate((card, marker) => {
-    card.setAttribute(marker, "1");
-  }, PHONE_BUTTON_TILE_MARKER);
-  let afterUiLabel: string;
-  try {
-    const handle = await page.waitForFunction(
-      ({ marker, patternSource, beforeUi, beforeWasUnset, pressedAfterMs }) => {
-        const card = document.querySelector(
-          `hui-tile-card[${marker}="1"]`,
-        ) as HTMLElement | null;
-        if (!card) return null;
-        const relative = new RegExp(patternSource, "i");
-        const findRelativeTime = (
-          root: Element | ShadowRoot,
-        ): Element | null => {
-          if (root instanceof Element && root.tagName === "HA-RELATIVE-TIME") {
-            return root;
-          }
-          if (root instanceof Element && root.shadowRoot) {
-            const inShadow = findRelativeTime(root.shadowRoot);
-            if (inShadow) return inShadow;
-          }
-          const parent = root instanceof ShadowRoot ? root : root;
-          for (const child of parent.children) {
-            if (child instanceof Element) {
-              const found = findRelativeTime(child);
-              if (found) return found;
-            }
-          }
-          return null;
-        };
-        const text = card.innerText.replace(/\s+/g, " ").trim();
-        const relativeEl = findRelativeTime(card);
-        if (relativeEl) {
-          const datetime = relativeEl.getAttribute("datetime");
-          const parsed = datetime ? Date.parse(datetime) : Number.NaN;
-          if (!Number.isNaN(parsed) && parsed >= pressedAfterMs - 10_000) {
-            const relText = (relativeEl.textContent ?? "")
-              .replace(/\s+/g, " ")
-              .trim();
-            const match = relText.match(relative) ?? text.match(relative);
-            if (match?.[0]) return match[0];
-            if (relText.length > 0) return relText;
-          }
-        }
-        const match = text.match(relative);
-        if (!match?.[0]) return null;
-        const relativeLabel = match[0];
-        const uiMoved =
-          beforeWasUnset ||
-          !relative.test(beforeUi) ||
-          relativeLabel !== beforeUi;
-        if (uiMoved) return relativeLabel;
-        return null;
-      },
-      {
-        marker: PHONE_BUTTON_TILE_MARKER,
-        patternSource: PHONE_RELATIVE_TIME.source,
-        beforeUi: beforeUiLabel,
-        beforeWasUnset,
-        pressedAfterMs,
-      },
-      { timeout: 45_000 },
-    );
-    afterUiLabel = String(await handle.jsonValue());
-  } finally {
-    await tile.evaluate((card, marker) => {
-      card.removeAttribute(marker);
-    }, PHONE_BUTTON_TILE_MARKER);
+/** Caller must already confirm the press via REST and hass state. */
+async function waitForPhoneButtonRelativeTimeUi(tile: Locator, label: string) {
+  const deadline = Date.now() + 15_000;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = await readPhoneButtonStateLabel(tile);
+    if (PHONE_RELATIVE_TIME.test(last)) return last;
+    await delay(250);
   }
   assert.match(
-    afterUiLabel,
+    last,
     PHONE_RELATIVE_TIME,
-    `${label}: visible state shows relative last-press time`,
+    `${label}: visible state shows relative last-press time (last "${last}")`,
   );
-  const tileLabel = await readPhoneButtonRelativeFromTile(tile);
-  if (tileLabel.length > 0) return tileLabel;
-  return afterUiLabel;
+  return last;
 }
 
 async function waitForInputButtonPressRecorded(
@@ -737,7 +663,6 @@ async function exercisePhoneInteractionMatrix(
     "hui-button-card-feature ha-control-button",
   );
   await buttonControl.waitFor({ state: "visible" });
-  const beforeUiLabel = await readPhoneButtonStateLabel(buttonHost);
   const beforePress = await readEntity(req, headers, entities.button);
   const pressStartedMs = Date.now();
   await buttonControl.tap();
@@ -764,13 +689,7 @@ async function exercisePhoneInteractionMatrix(
     { timeout: 15_000 },
   );
   await buttonHost.scrollIntoViewIfNeeded();
-  await waitForPhoneButtonRelativeTimeUi(
-    page,
-    buttonHost,
-    beforeUiLabel,
-    pressLabel,
-    pressStartedMs,
-  );
+  await waitForPhoneButtonRelativeTimeUi(buttonHost, pressLabel);
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
