@@ -359,9 +359,24 @@ async function exercisePhoneInteractionMatrix(
   const leakTile = phoneTile(page, "Leak Status");
   await assertPhoneTileVisible(leakTile, mode, "Leak Status");
   const leakState = await readEntityState(req, headers, entities.leak);
-  await leakTile.getByText(leakState, { exact: false }).waitFor({
-    state: "visible",
-  });
+  assert.match(
+    leakState,
+    /^(on|off)$/,
+    `${mode}: leak demo entity state is binary`,
+  );
+  const leakDisplay = leakTile.locator("state-display");
+  await leakDisplay.waitFor({ state: "visible" });
+  const leakLabel = (await leakDisplay.innerText()).trim();
+  assert(
+    leakLabel.length > 0,
+    `${mode}: leak status shows a visible state label`,
+  );
+  const leakLabelPattern = leakState === "off" ? /^(dry|off)$/i : /^(wet|on)$/i;
+  assert.match(
+    leakLabel,
+    leakLabelPattern,
+    `${mode}: leak status label matches entity state ${leakState}`,
+  );
 
   const buttonTile = phoneTile(page, "Phone Button");
   await assertPhoneTileVisible(buttonTile, mode, "Phone Button");
