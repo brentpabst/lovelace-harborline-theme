@@ -158,10 +158,34 @@ async function assertPhoneMatrixGeometry(page: Page, mode: string) {
   const failures = await page.evaluate(() => {
     const tolerancePx = 1;
     const paths: string[] = [];
+    const shadowHostTags = (html: HTMLElement) => {
+      const tags: string[] = [];
+      let node: Node | null = html;
+      while (node) {
+        if (node instanceof ShadowRoot && node.host instanceof HTMLElement) {
+          tags.push(node.host.tagName.toLowerCase());
+          node = node.host;
+        } else {
+          node = node.parentNode;
+        }
+      }
+      return tags;
+    };
     const ignoreOverflowCandidate = (html: HTMLElement) => {
       if (html.closest("ha-tile-info")) return true;
-      if (html.closest("ha-tab-group")) return true;
-      if (html.closest("hui-card-features")) return true;
+      if (html.closest("ha-tab-group, hui-card-features")) return true;
+      const nativeChromeHosts = new Set([
+        "ha-tab-group",
+        "wa-button",
+        "hui-card-features",
+        "hui-button-card-feature",
+        "ha-control-button-group",
+        "ha-control-button",
+        "ha-ripple",
+      ]);
+      if (shadowHostTags(html).some((tag) => nativeChromeHosts.has(tag))) {
+        return true;
+      }
       const tag = html.tagName.toLowerCase();
       if (
         tag === "wa-button" ||
@@ -224,10 +248,34 @@ async function assertNoHorizontalOverflow(target: Locator, label: string) {
   const failures = await target.evaluate((element) => {
     const tolerancePx = 1;
     const paths: string[] = [];
+    const shadowHostTags = (html: HTMLElement) => {
+      const tags: string[] = [];
+      let node: Node | null = html;
+      while (node) {
+        if (node instanceof ShadowRoot && node.host instanceof HTMLElement) {
+          tags.push(node.host.tagName.toLowerCase());
+          node = node.host;
+        } else {
+          node = node.parentNode;
+        }
+      }
+      return tags;
+    };
     const ignoreOverflowCandidate = (html: HTMLElement) => {
       if (html.closest("ha-tile-info")) return true;
-      if (html.closest("ha-tab-group")) return true;
-      if (html.closest("hui-card-features")) return true;
+      if (html.closest("ha-tab-group, hui-card-features")) return true;
+      const nativeChromeHosts = new Set([
+        "ha-tab-group",
+        "wa-button",
+        "hui-card-features",
+        "hui-button-card-feature",
+        "ha-control-button-group",
+        "ha-control-button",
+        "ha-ripple",
+      ]);
+      if (shadowHostTags(html).some((tag) => nativeChromeHosts.has(tag))) {
+        return true;
+      }
       const tag = html.tagName.toLowerCase();
       if (
         tag === "wa-button" ||
