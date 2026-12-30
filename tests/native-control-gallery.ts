@@ -17,6 +17,25 @@ const PHONE_LONG_LABEL =
   "Away with long narrow-width label text for phone layout";
 const KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR =
   /^TypeError: Cannot read properties of undefined \(reading 'toString'\)$/;
+const KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR_MESSAGE =
+  /^Cannot read properties of undefined \(reading 'toString'\)$/;
+
+function pageErrorLabel(error: Error): string {
+  const message = error.message?.trim() ?? "";
+  const name = error.name?.trim() ?? "";
+  if (name && message && !message.startsWith(name)) {
+    return `${name}: ${message}`;
+  }
+  return message || name;
+}
+
+function isKnownUpstreamUnavailablePageError(error: Error): boolean {
+  const label = pageErrorLabel(error);
+  return (
+    KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR.test(label) ||
+    KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR_MESSAGE.test(error.message)
+  );
+}
 const PHONE_RELATIVE_TIME =
   /(\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|^now$|just\s+now|a\s+(second|minute)\s+ago|\d+[\s\u00a0\u202f]*sec\.?[\s\u00a0\u202f]+ago)/i;
 
@@ -52,93 +71,46 @@ function phoneButtonRelativeLabelFromText(text: string): string {
   return match ? match[0] : text.trim();
 }
 
-async function readPhoneButtonTileText(tileHost: Locator): Promise<string> {
-  return tileHost.evaluate((el) => {
-    const parts = [el.shadowRoot?.textContent, el.textContent];
-    for (const part of parts) {
-      const text = part?.replace(/\s+/g, " ").trim() ?? "";
-      if (text.length > 0) return text;
-    }
-    return "";
-  });
-}
-
 async function readPhoneButtonStateLabel(tileHost: Locator): Promise<string> {
-  const display = tileHost.locator("state-display").first();
-  const displayText = (await display.innerText()).trim();
-  if (displayText.length > 0) {
-    return phoneButtonRelativeLabelFromText(displayText);
-  }
-  const tileText = await readPhoneButtonTileText(tileHost);
-  return phoneButtonRelativeLabelFromText(tileText) || tileText;
+  const displayText = (
+    await tileHost.locator("state-display").first().innerText()
+  ).trim();
+  return phoneButtonRelativeLabelFromText(displayText) || displayText;
 }
 
 async function waitForPhoneButtonRelativeTimeUi(
-  page: Page,
   tileHost: Locator,
-  entityId: string,
   beforeUiLabel: string,
   label: string,
 ) {
-  const beforeTileText = await readPhoneButtonTileText(tileHost);
-  const relativeSource = await page.waitForFunction(
-    ({ entityId, beforeUi, beforeTileText }) => {
-      const relative =
-        /\d+[\s\u00a0\u202f]+(second|minute|hour)s?[\s\u00a0\u202f]+ago|just\s+now|^now$/i;
-      const title = "Phone Button";
-      const collectText = (root: Element | ShadowRoot): string => {
-        const chunks: string[] = [];
-        if (root instanceof Element && root.shadowRoot) {
-          chunks.push(collectText(root.shadowRoot));
-        }
-        chunks.push(root.textContent?.replace(/\s+/g, " ").trim() ?? "");
-        for (const child of root.children) {
-          if (child instanceof HTMLElement) chunks.push(collectText(child));
-        }
-        return chunks.filter(Boolean).join(" ");
-      };
-      for (const card of document.querySelectorAll("hui-tile-card")) {
-        const text = collectText(card);
-        if (!text.includes(title)) continue;
-        const host = card as HTMLElement & {
-          _config?: { entity?: string };
-        };
-        if (host._config?.entity && host._config.entity !== entityId) {
-          continue;
-        }
-        if (text === beforeTileText) continue;
-        const subtitle = text
-          .replace(title, "")
-          .replace(/\bpress\b/i, "")
-          .trim();
-        if (subtitle.length === 0 || /^unknown$/i.test(subtitle)) continue;
-        const match = subtitle.match(relative);
-        const relativeLabel = match?.[0] ?? subtitle;
-        if (
-          relative.test(subtitle) &&
-          (beforeUi.length === 0 ||
-            /^unknown$/i.test(beforeUi) ||
-            relativeLabel !== beforeUi)
-        ) {
-          return relativeLabel;
-        }
-      }
-      return null;
-    },
-    {
-      entityId,
-      beforeUi: beforeUiLabel,
-      beforeTileText,
-    },
-    { timeout: 60_000 },
+  const display = tileHost.locator("state-display").first();
+  const deadline = Date.now() + 30_000;
+  let lastText = beforeUiLabel;
+  while (Date.now() < deadline) {
+    lastText = phoneButtonRelativeLabelFromText(
+      (await display.innerText()).trim(),
+    );
+    const showsRelative = PHONE_RELATIVE_TIME.test(lastText);
+    const beforeWasUnset =
+      beforeUiLabel.length === 0 || /^unknown$/i.test(beforeUiLabel);
+    const uiMoved =
+      showsRelative &&
+      (beforeWasUnset ||
+        !PHONE_RELATIVE_TIME.test(beforeUiLabel) ||
+        lastText !== beforeUiLabel);
+    if (uiMoved) {
+      assert.match(
+        lastText,
+        PHONE_RELATIVE_TIME,
+        `${label}: visible state shows relative last-press time`,
+      );
+      return lastText;
+    }
+    await delay(200);
+  }
+  assert.fail(
+    `${label}: button state UI did not show fresh relative time (last "${lastText}")`,
   );
-  const afterUiLabel = String(await relativeSource.jsonValue());
-  assert.match(
-    afterUiLabel,
-    PHONE_RELATIVE_TIME,
-    `${label}: visible state shows relative last-press time`,
-  );
-  return afterUiLabel;
 }
 
 async function waitForInputButtonPressRecorded(
@@ -154,8 +126,7 @@ async function waitForInputButtonPressRecorded(
     const after = await readEntity(req, headers, entityId);
     const stateMoved =
       after.state !== before.state ||
-      after.last_updated !== before.last_updated ||
-      after.attributes.last_triggered !== before.attributes.last_triggered;
+      after.last_updated !== before.last_updated;
     if (stateMoved) {
       const anchorCandidates = [
         after.attributes.last_triggered,
@@ -686,13 +657,8 @@ async function exercisePhoneInteractionMatrix(
     { entityId: entities.button, previousState: beforePress.state },
     { timeout: 15_000 },
   );
-  await waitForPhoneButtonRelativeTimeUi(
-    page,
-    buttonHost,
-    entities.button,
-    beforeUiLabel,
-    pressLabel,
-  );
+  await buttonHost.scrollIntoViewIfNeeded();
+  await waitForPhoneButtonRelativeTimeUi(buttonHost, beforeUiLabel, pressLabel);
   assert.equal(
     await page.locator("hui-error-card").count(),
     0,
@@ -1770,11 +1736,12 @@ try {
       );
       const phonePage = await phoneContext.newPage();
       phonePage.on("pageerror", (error) => {
-        if (KNOWN_UPSTREAM_UNAVAILABLE_PAGEERROR.test(error.message)) {
-          phonePageErrorsKnownUpstream.push(error.message);
+        const labeled = pageErrorLabel(error);
+        if (isKnownUpstreamUnavailablePageError(error)) {
+          phonePageErrorsKnownUpstream.push(labeled);
           return;
         }
-        phonePageErrorsUnexpected.push(error.message);
+        phonePageErrorsUnexpected.push(labeled);
       });
       phonePage.setDefaultTimeout(30_000);
       try {
