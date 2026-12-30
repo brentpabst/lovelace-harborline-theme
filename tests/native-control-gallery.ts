@@ -191,23 +191,6 @@ async function exercisePhoneInteractionMatrix(
     ).ok,
     "Reset fixed level entity",
   );
-  assert(
-    (
-      await req("/api/states/" + encodeURIComponent(entities.disabled), {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ state: "unavailable" }),
-      })
-    ).ok,
-    "Mark fixed level unavailable before phone matrix loads",
-  );
-  await waitForEntityState(
-    req,
-    headers,
-    entities.disabled,
-    "unavailable",
-    `${mode}: fixed level unavailable fixture`,
-  );
 
   await page.goto(origin + "/lovelace-gallery/phone-matrix");
   await applyHarborlineTheme(page, mode);
@@ -345,19 +328,41 @@ async function exercisePhoneInteractionMatrix(
     `${mode}: phone slider touch raised value from 45 to ${sliderValue}`,
   );
 
+  const fixedTile = phoneTile(page, "Fixed Level");
+  await assertPhoneTileVisible(fixedTile, mode, "Fixed Level");
+  await fixedTile
+    .locator("state-display")
+    .getByText("60", { exact: false })
+    .waitFor({ state: "visible" });
+  const fixedControl = fixedTile.locator(
+    "hui-numeric-input-card-feature ha-control-slider",
+  );
+  await fixedControl.waitFor({ state: "visible" });
+  assert(
+    (
+      await req("/api/states/" + encodeURIComponent(entities.disabled), {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ state: "unavailable" }),
+      })
+    ).ok,
+    "Mark fixed level unavailable",
+  );
+  await waitForEntityState(
+    req,
+    headers,
+    entities.disabled,
+    "unavailable",
+    `${mode}: fixed level unavailable`,
+  );
   await page.waitForFunction((entityId) => {
     const app = document.querySelector("home-assistant") as unknown as {
       hass?: { states?: Record<string, { state?: string }> };
     };
     return app.hass?.states?.[entityId]?.state === "unavailable";
   }, entities.disabled);
-  const disabledTile = phoneTile(page, "Fixed Level");
-  await assertPhoneTileVisible(disabledTile, mode, "Fixed Level");
-  const disabledControl = disabledTile.locator(
-    "hui-numeric-input-card-feature ha-control-slider, hui-numeric-input-card-feature ha-control-number",
-  );
-  await disabledControl.waitFor({ state: "visible" });
-  const isDisabled = await disabledControl.evaluate((control) => {
+  await delay(500);
+  const isDisabled = await fixedControl.evaluate((control) => {
     if (control.hasAttribute("disabled")) return true;
     const root = control.shadowRoot ?? control;
     return (
@@ -365,6 +370,10 @@ async function exercisePhoneInteractionMatrix(
     );
   });
   assert(isDisabled, `${mode}: unavailable fixed level control is disabled`);
+  await fixedTile
+    .locator("state-display")
+    .getByText(/unavailable/i)
+    .waitFor({ state: "visible" });
 
   const leakTile = phoneTile(page, "Leak Status");
   await assertPhoneTileVisible(leakTile, mode, "Leak Status");
