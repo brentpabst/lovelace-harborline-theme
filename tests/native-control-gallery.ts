@@ -301,6 +301,7 @@ async function exercisePhoneInteractionMatrix(
   const sliderTile = phoneTile(page, "Phone Slider");
   await assertPhoneTileVisible(sliderTile, mode, "Phone Slider");
   await sliderTile
+    .locator("state-display")
     .getByText("45", { exact: false })
     .waitFor({ state: "visible" });
   const sliderControl = sliderTile.locator(
