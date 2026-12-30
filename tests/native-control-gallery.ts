@@ -178,6 +178,9 @@ async function exercisePhoneInteractionMatrix(
 
   await page.goto(origin + "/lovelace-gallery/phone-matrix");
   await applyHarborlineTheme(page, mode);
+  await page.waitForFunction(
+    () => document.querySelectorAll("hui-tile-card").length >= 6,
+  );
   await delay(500);
 
   assert.equal(
@@ -233,9 +236,22 @@ async function exercisePhoneInteractionMatrix(
 
   const selectTile = phoneTile(page, "Long Option Select");
   await assertPhoneTileVisible(selectTile, mode, "Long Option Select");
-  const selectControl = selectTile.locator(
-    "hui-select-options-card-feature ha-control-select",
-  );
+  const selectFeature = selectTile.locator("hui-select-options-card-feature");
+  const selectReadyDeadline = Date.now() + 30_000;
+  let selectHostReady = false;
+  while (!selectHostReady && Date.now() < selectReadyDeadline) {
+    selectHostReady = await selectFeature.evaluate((host) => {
+      const root = host.shadowRoot ?? host;
+      return (
+        host.getBoundingClientRect().height > 0 &&
+        (root.querySelector("ha-control-select") !== null ||
+          root.querySelector("ha-select") !== null)
+      );
+    });
+    if (!selectHostReady) await delay(250);
+  }
+  assert(selectHostReady, `${mode}: phone select feature host`);
+  const selectControl = selectFeature.locator("ha-control-select, ha-select");
   await selectControl.waitFor({ state: "visible" });
   await selectControl.tap();
   const menuOption = page
@@ -1075,21 +1091,34 @@ try {
   );
   const config = {
     title: "Native Control Gallery",
-    views: views.map(({ title, path, cards }) => ({
-      title,
-      path,
-      type: "sections",
-      max_columns: 3,
-      sections: Array.from({ length: Math.ceil(cards.length / 4) }, (_, i) => ({
-        type: "grid",
-        ...(cards
-          .slice(i * 4, (i + 1) * 4)
-          .some((card) => card.type === "entities")
-          ? { column_span: 2 }
-          : {}),
-        cards: cards.slice(i * 4, (i + 1) * 4),
-      })),
-    })),
+    views: views.map(({ title, path, cards }) =>
+      path === "phone-matrix"
+        ? {
+            title,
+            path,
+            type: "sections",
+            max_columns: 1,
+            sections: [{ type: "grid", cards }],
+          }
+        : {
+            title,
+            path,
+            type: "sections",
+            max_columns: 3,
+            sections: Array.from(
+              { length: Math.ceil(cards.length / 4) },
+              (_, i) => ({
+                type: "grid",
+                ...(cards
+                  .slice(i * 4, (i + 1) * 4)
+                  .some((card) => card.type === "entities")
+                  ? { column_span: 2 }
+                  : {}),
+                cards: cards.slice(i * 4, (i + 1) * 4),
+              }),
+            ),
+          },
+    ),
   };
   await writeFile(resolve(dir, "gallery.yaml"), stringify(config));
   manifest.views = views.map((view) => ({
