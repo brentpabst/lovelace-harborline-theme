@@ -240,9 +240,14 @@ async function exercisePhoneInteractionMatrix(
 
   const selectTile = phoneTile(page, "Narrow Select");
   await assertPhoneTileVisible(selectTile, mode, "Narrow Select");
-  await selectTile.getByText(PHONE_LONG_LABEL, { exact: false }).waitFor({
-    state: "visible",
-  });
+  const selectMeta = (await (
+    await req("/api/states/" + encodeURIComponent(entities.select), { headers })
+  ).json()) as { attributes: { friendly_name?: string } };
+  assert.equal(
+    selectMeta.attributes.friendly_name,
+    PHONE_LONG_LABEL,
+    `${mode}: narrow select synthetic entity label`,
+  );
   const selectFeature = selectTile.locator("hui-select-options-card-feature");
   const selectReadyDeadline = Date.now() + 30_000;
   let selectHostReady = false;
