@@ -253,7 +253,7 @@ try {
             {
               name: "Numbered Fan Speed",
               unique_id: NUMBERED_FAN_UNIQUE_ID,
-              object_id: NUMBERED_FAN_OBJECT_ID,
+              default_entity_id: `fan.${NUMBERED_FAN_OBJECT_ID}`,
               state:
                 "{{ states('input_number.gallery_fan_pct') | float(0) > 0 }}",
               percentage:
