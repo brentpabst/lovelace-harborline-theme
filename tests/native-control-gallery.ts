@@ -64,8 +64,8 @@ async function assertWaterHeaterSyntheticStateColors(
           const probe = document.createElement("span");
           probe.style.color = cssColor;
           document.documentElement.appendChild(probe);
-          const normalized = getComputedStyle(probe).color
-            .replace(/\s+/g, "")
+          const normalized = getComputedStyle(probe)
+            .color.replace(/\s+/g, "")
             .toLowerCase();
           probe.remove();
           return normalized;
