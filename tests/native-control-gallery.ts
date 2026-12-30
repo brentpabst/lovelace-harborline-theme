@@ -93,6 +93,41 @@ async function readSelectedFanButtonContrast(select: Locator) {
   });
 }
 
+async function waitForNumberedFanPhoneControl(
+  feature: Locator,
+  mode: string,
+  minFeatureWidth: number,
+) {
+  const deadline = Date.now() + 30_000;
+  let previous: "select" | "slider" | null = null;
+  let stableSamples = 0;
+  while (Date.now() < deadline) {
+    const kind = await feature.evaluate((host, minWidth) => {
+      const root = host.shadowRoot ?? host;
+      const width = host.getBoundingClientRect().width;
+      const hasSelect = root.querySelector("ha-control-select") !== null;
+      const hasSlider = root.querySelector("ha-control-slider") !== null;
+      if (width >= minWidth && hasSelect) return "select";
+      if (hasSlider) return "slider";
+      return "none";
+    }, minFeatureWidth);
+    if (kind === "select" || kind === "slider") {
+      if (kind === previous) {
+        stableSamples += 1;
+        if (stableSamples >= 2) return kind;
+      } else {
+        previous = kind;
+        stableSamples = 1;
+      }
+    } else {
+      previous = null;
+      stableSamples = 0;
+    }
+    await delay(250);
+  }
+  assert.fail(`${mode}: numbered fan phone control did not settle`);
+}
+
 async function readFanSliderActiveContrast(slider: Locator) {
   return slider.evaluate((host) => {
     const bar = host.shadowRoot?.querySelector(
@@ -168,15 +203,15 @@ async function assertNumberedFanSpeedProof(
   const phoneSurface = await target.evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   );
-  const phoneSelect = feature.locator("ha-control-select");
-  const phoneSelectVisible = await phoneSelect.isVisible();
-  const phoneSlider = feature.locator("ha-control-slider");
-  const phoneSliderVisible = await phoneSlider.isVisible();
-  assert(
-    phoneSelectVisible || phoneSliderVisible,
-    `${mode}: numbered fan phone viewport must show native control`,
+  const phoneControlKind = await waitForNumberedFanPhoneControl(
+    feature,
+    mode,
+    minFeatureWidth,
   );
-  if (phoneSelectVisible) {
+  const phoneSelect = feature.locator("ha-control-select");
+  const phoneSlider = feature.locator("ha-control-slider");
+  if (phoneControlKind === "select") {
+    await phoneSelect.waitFor({ state: "visible" });
     const phoneButtonMetrics = await readSelectedFanButtonContrast(phoneSelect);
     assert.equal(
       phoneButtonMetrics.text,
@@ -191,6 +226,7 @@ async function assertNumberedFanSpeedProof(
       phoneSurface,
     );
   } else {
+    await phoneSlider.waitFor({ state: "visible" });
     const phoneSliderMetrics = await readFanSliderActiveContrast(phoneSlider);
     assert(
       contrastRatio(phoneSliderMetrics.foreground, phoneSliderMetrics.fill) >=
