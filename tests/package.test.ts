@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { parseDocument } from "yaml";
+import { contrastRatio, luminance, opaqueOnBackdrop } from "./contrast.ts";
 
 const repo = new URL("../", import.meta.url);
 const textFile = (path: string) => readFileSync(new URL(path, repo), "utf8");
@@ -131,17 +132,6 @@ test("the optional font stylesheet points exclusively to the four bundled fonts"
     assert.match(textFile(`assets/fonts/${license}`), /SIL OPEN FONT LICENSE/i);
   }
 });
-
-function luminance(color: string): number {
-  assert.match(color, /^#[0-9a-f]{6}$/i);
-  const rgb = [1, 3, 5].map((offset) => {
-    const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
-    return channel <= 0.04045
-      ? channel / 12.92
-      : ((channel + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-}
 
 test("published foreground roles remain readable on their paired surfaces", () => {
   const tree = mapping(
@@ -295,6 +285,64 @@ test("native color roles and RGB variants follow both Harborline modes", () => {
   }
 });
 
+// homeassistant/core demo water_heater.py operation_list literals.
+const DEMO_WATER_HEATER_OPERATIONS = [
+  "eco",
+  "electric",
+  "performance",
+  "high_demand",
+  "heat_pump",
+  "gas",
+  "off",
+] as const;
+
+// homeassistant/frontend color.globals.ts state-water_heater-*-color keys (minus "off").
+const HA_WATER_HEATER_STATE_OPERATIONS = [
+  "eco",
+  "electric",
+  "gas",
+  "heat_pump",
+  "high_demand",
+  "performance",
+] as const;
+
+test("water heater state color tokens use native operation literals", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const tokens = variables(
+    Object.fromEntries(
+      Object.entries(theme).filter(([key]) => key !== "modes"),
+    ),
+    "Harborline",
+  );
+  for (const operation of DEMO_WATER_HEATER_OPERATIONS) {
+    if (operation === "off") continue;
+    const key = `state-water_heater-${operation}-color`;
+    assert(
+      Object.hasOwn(tokens, key),
+      `Missing Harborline override for demo operation ${operation}`,
+    );
+  }
+  assert.equal(
+    tokens["state-water_heater-heat_pump-color"],
+    "var(--harborline-native-heat)",
+    "Heat pump palette role must stay on the native heat role.",
+  );
+  assert.equal(
+    tokens["state-water_heater-high_demand-color"],
+    "var(--harborline-native-warning)",
+    "High demand palette role must stay on the native warning role.",
+  );
+  for (const operation of HA_WATER_HEATER_STATE_OPERATIONS) {
+    const hyphenated = operation.replaceAll("_", "-");
+    if (hyphenated === operation) continue;
+    assert(
+      !Object.hasOwn(tokens, `state-water_heater-${hyphenated}-color`),
+      `Hyphenated token state-water_heater-${hyphenated}-color does not match HA state ${operation}`,
+    );
+  }
+});
+
 test("native state fills balance white selected control glyphs and card contrast", () => {
   const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
     .Harborline;
@@ -315,8 +363,8 @@ test("native state fills balance white selected control glyphs and card contrast
       "heat",
     ]) {
       const fill = tokens["harborline-native-" + role];
-      // Actual native controls hardcode white selected content; selection text
-      // needs 4.5, and domain-specific temperature glyphs need at least 3.
+      // Icon-only native state fills may keep the lighter info/heat palette; text
+      // uses dedicated roles such as harborline-native-fan (tested separately).
       const min = ["info", "heat"].includes(role) ? 3 : 4.5;
       assert(
         contrast(fill, "#FFFFFF") >= min,
@@ -328,4 +376,89 @@ test("native state fills balance white selected control glyphs and card contrast
       );
     }
   }
+});
+
+test("native fan active fill meets text contrast for numbered speed buttons", () => {
+  const theme = parseDocument(textFile("themes/harborline.yaml")).toJS()
+    .Harborline;
+  const { modes, ...base } = theme;
+  const contrast = (a: string, b: string) => {
+    const x = luminance(a);
+    const y = luminance(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  assert.equal(
+    base["state-fan-active-color"],
+    "var(--harborline-native-fan)",
+    "Fan tiles must use the text-capable native fan role.",
+  );
+  for (const mode of ["light", "dark"]) {
+    const tokens = {
+      ...base,
+      ...modes[mode],
+    } as Record<string, string>;
+    const resolve = (name: string, visited = new Set<string>()): string => {
+      assert(!visited.has(name), `Circular dependency ${name}`);
+      visited.add(name);
+      const value = tokens[name];
+      assert(value, `Missing ${mode} ${name}`);
+      const reference = value.match(/^var\(--([\w-]+)\)$/);
+      return reference ? resolve(reference[1], visited) : value;
+    };
+    const fill = resolve("harborline-native-fan");
+    const surface = tokens["harborline-surface"];
+    assert(
+      contrast(fill, "#FFFFFF") >= 4.5,
+      `${mode} fan: selected speed label on fill ${fill}`,
+    );
+    assert(
+      contrast(fill, surface) >= 3,
+      `${mode} fan: active fill on card surface`,
+    );
+  }
+});
+
+test("contrast ratio composites transparent paints over measured backdrop", () => {
+  const white = "rgb(255, 255, 255)";
+  const solidFan = "rgb(82, 118, 164)";
+  const translucentFan = "rgba(82, 118, 164, 0.5)";
+  assert.equal(opaqueOnBackdrop(solidFan, white), solidFan);
+  assert(
+    contrastRatio(white, solidFan) >= 4.5,
+    "opaque fan fill vs white label",
+  );
+  assert(
+    contrastRatio(white, translucentFan, white) <
+      contrastRatio(white, solidFan),
+    "half-opacity fan fill must composite before ratio",
+  );
+  assert.throws(
+    () => contrastRatio(white, translucentFan),
+    /Backdrop required/,
+  );
+});
+
+test("numbered fan speeds at fifty percent use selected white foreground", () => {
+  const step = 25;
+  const percentage = 50;
+  const speedCount = Math.round(100 / step) + 1;
+  const speedIndex = Math.round(percentage / step);
+  const speeds =
+    speedCount <= 4
+      ? ["off", "low", "medium", "high"].slice(0, speedCount)
+      : [
+          "off",
+          ...Array.from({ length: speedCount - 1 }, (_, i) => `${i + 1}`),
+        ];
+  assert.deepEqual(speeds, ["off", "1", "2", "3", "4"]);
+  assert.equal(speeds[speedIndex], "2");
+  const selectedForeground = "#FFFFFF";
+  const darkInfoFill = "#6893BB";
+  const ratio =
+    (Math.max(luminance(selectedForeground), luminance(darkInfoFill)) + 0.05) /
+    (Math.min(luminance(selectedForeground), luminance(darkInfoFill)) + 0.05);
+  assert(
+    ratio < 4.5,
+    `Regression guard: dark info fill must not pass text contrast (${ratio.toFixed(2)}:1).`,
+  );
 });
